@@ -10,6 +10,30 @@ export async function notifyNativeAppReady() {
   }
 }
 
+async function fetchManifestWithRetry(url, maxAttempts = 3) {
+  let lastError;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18000);
+    try {
+      const res = await fetch(url, { cache: 'no-store', signal: controller.signal });
+      clearTimeout(timer);
+      if ([502, 503, 504].includes(res.status) && attempt < maxAttempts - 1) {
+        await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+      lastError = err;
+      if (attempt < maxAttempts - 1) {
+        await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError || new Error('Network request failed');
+}
+
 export async function checkForAppUpdate() {
   const platform = getPlatform();
   if (platform === 'web') {
@@ -23,7 +47,7 @@ export async function checkForAppUpdate() {
 
   if (platform === 'capacitor') {
     try {
-      const res = await fetch(apiUrl('/api/app-update/'), { cache: 'no-store' });
+      const res = await fetchManifestWithRetry(apiUrl('/api/app-update/'));
       if (!res.ok) {
         return {
           supported: true,
@@ -34,7 +58,9 @@ export async function checkForAppUpdate() {
       }
       const manifest = await res.json();
       const targetVersion = String(manifest?.version || '').trim();
-      const bundleUrl = manifest?.url;
+      const rawUrl = String(manifest?.url || '').trim();
+      const bundleUrl = rawUrl.startsWith('/') ? apiUrl(rawUrl) : rawUrl;
+      const checksum = String(manifest?.sha256 || '').trim();
       if (!targetVersion || !bundleUrl) {
         return {
           supported: true,
@@ -58,10 +84,14 @@ export async function checkForAppUpdate() {
         };
       }
 
-      const bundle = await CapacitorUpdater.download({
+      const downloadOptions = {
         url: bundleUrl,
         version: targetVersion,
-      });
+      };
+      if (checksum) {
+        downloadOptions.checksum = checksum;
+      }
+      const bundle = await CapacitorUpdater.download(downloadOptions);
 
       return {
         supported: true,
@@ -72,15 +102,15 @@ export async function checkForAppUpdate() {
         message: 'New update ready — Refresh',
         applyUpdate: async () => {
           await CapacitorUpdater.set({ id: bundle.id });
-          await CapacitorUpdater.reload();
         },
       };
-    } catch {
+    } catch (err) {
+      const detail = String(err?.message || '').trim();
       return {
         supported: true,
         platform: 'capacitor',
         updateAvailable: false,
-        message: 'Unable to reach update server.',
+        message: detail ? `Unable to reach update server (${detail})` : 'Unable to reach update server.',
       };
     }
   }
