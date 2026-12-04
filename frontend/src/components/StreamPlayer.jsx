@@ -168,8 +168,9 @@ export default function StreamPlayer({
   const [tapSeekFeedback, setTapSeekFeedback] = useState(null); // { side: 'left' | 'right', delta: number, key: number }
   const [scrubPreview, setScrubPreview] = useState(null); // { time: number, delta: number }
   const [brightness, setBrightness] = useState(1);
-  const [gestureMeter, setGestureMeter] = useState(null); // { type: 'brightness' | 'volume', pct: number }
+  const [gestureMeter, setGestureMeter] = useState(null); // { type: 'brightness' | 'volume', pct: number, hiding?: boolean }
   const meterClearTimerRef = useRef(null);
+  const meterFadeTimerRef = useRef(null);
 
   const [openMenu, setOpenMenu] = useState(null);
   const [activeSubKey, setActiveSubKey] = useState('off');
@@ -220,6 +221,7 @@ export default function StreamPlayer({
       if (tapStateRef.current.timerId) clearTimeout(tapStateRef.current.timerId);
       if (tapStateRef.current.clearFeedbackTimer) clearTimeout(tapStateRef.current.clearFeedbackTimer);
       if (meterClearTimerRef.current) clearTimeout(meterClearTimerRef.current);
+      if (meterFadeTimerRef.current) clearTimeout(meterFadeTimerRef.current);
       screen.orientation?.unlock?.();
     };
   }, []);
@@ -741,22 +743,87 @@ export default function StreamPlayer({
     return { vx: clientX, vy: clientY, rx, width, height };
   }
 
-  function showGestureMeter(type, pct, autoHideMs = 0) {
+  function clearMeterTimers() {
+    if (meterFadeTimerRef.current) {
+      clearTimeout(meterFadeTimerRef.current);
+      meterFadeTimerRef.current = null;
+    }
     if (meterClearTimerRef.current) {
       clearTimeout(meterClearTimerRef.current);
       meterClearTimerRef.current = null;
     }
-    setGestureMeter({ type, pct });
+  }
+
+  function scheduleMeterHide(delayMs = 1500) {
+    clearMeterTimers();
+    meterFadeTimerRef.current = setTimeout(() => {
+      setGestureMeter((prev) => (prev ? { ...prev, hiding: true } : null));
+    }, delayMs);
+    meterClearTimerRef.current = setTimeout(() => {
+      setGestureMeter(null);
+    }, delayMs + 360);
+  }
+
+  function showGestureMeter(type, pct, autoHideMs = 0) {
+    clearMeterTimers();
+    setGestureMeter({ type, pct, hiding: false });
     if (autoHideMs > 0) {
-      meterClearTimerRef.current = setTimeout(() => {
-        setGestureMeter(null);
-      }, autoHideMs);
+      scheduleMeterHide(autoHideMs);
     }
+  }
+
+  function getVerticalMeterRatio(clientX, clientY, el) {
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    if (forceLandscape) {
+      if (!rect.width) return 0;
+      return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    }
+    if (!rect.height) return 0;
+    return Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height));
+  }
+
+  function handleMeterPointerDown(e, type) {
+    e.preventDefault();
+    e.stopPropagation();
+    const trackEl = e.currentTarget;
+
+    const applyAt = (clientX, clientY) => {
+      const ratio = getVerticalMeterRatio(clientX, clientY, trackEl);
+      if (type === 'brightness') {
+        const nextB = 0.2 + ratio * 1.2;
+        setBrightness(nextB);
+        showGestureMeter('brightness', Math.round(ratio * 100));
+      } else {
+        setVolume(ratio);
+        setMuted(ratio === 0);
+        if (videoRef.current) {
+          videoRef.current.volume = ratio;
+          videoRef.current.muted = ratio === 0;
+        }
+        showGestureMeter('volume', Math.round(ratio * 100));
+      }
+    };
+
+    applyAt(e.clientX, e.clientY);
+
+    const onMove = (ev) => applyAt(ev.clientX, ev.clientY);
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      scheduleMeterHide(1500);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   }
 
   function handleOverlaySwipeStart(clientX, clientY, targetEl) {
     if (
-      targetEl?.closest?.('.pv-modern-seek, .pv-modern-vol, .pv-floating-drawer, .pv-sub-popover')
+      targetEl?.closest?.(
+        '.pv-modern-seek, .pv-modern-vol, .pv-floating-drawer, .pv-sub-popover, .pv-gesture-meter'
+      )
     ) {
       swipeStartRef.current = null;
       return;
@@ -924,10 +991,7 @@ export default function StreamPlayer({
     }
 
     if (g.mode === 'brightness' || g.mode === 'volume') {
-      if (meterClearTimerRef.current) clearTimeout(meterClearTimerRef.current);
-      meterClearTimerRef.current = setTimeout(() => {
-        setGestureMeter(null);
-      }, 680);
+      scheduleMeterHide(1500);
       return;
     }
 
@@ -1186,8 +1250,12 @@ export default function StreamPlayer({
 
         {viewportInfo.isMobile && gestureMeter && (
           <div
-            className={`pv-gesture-meter mac-glass ${gestureMeter.type}`}
+            className={`pv-gesture-meter mac-glass ${gestureMeter.type} ${
+              gestureMeter.hiding ? 'hiding' : ''
+            }`}
             aria-live="polite"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
           >
             {gestureMeter.type === 'brightness' ? (
               <SunIcon size={16} />
@@ -1196,11 +1264,21 @@ export default function StreamPlayer({
             ) : (
               <VolumeOnIcon size={16} />
             )}
-            <div className="pv-gesture-meter-track">
-              <div
-                className="pv-gesture-meter-fill"
-                style={{ height: `${gestureMeter.pct}%` }}
-              />
+            <div
+              className="pv-gesture-meter-hit"
+              role="slider"
+              aria-label={gestureMeter.type === 'brightness' ? 'Brightness' : 'Volume'}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={gestureMeter.pct}
+              onPointerDown={(e) => handleMeterPointerDown(e, gestureMeter.type)}
+            >
+              <div className="pv-gesture-meter-track">
+                <div
+                  className="pv-gesture-meter-fill"
+                  style={{ height: `${gestureMeter.pct}%` }}
+                />
+              </div>
             </div>
             <span className="pv-gesture-meter-val">{gestureMeter.pct}%</span>
           </div>

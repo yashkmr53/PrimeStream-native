@@ -2182,16 +2182,24 @@ select:focus-visible {
 .pv-gesture-meter {
   position: absolute;
   top: 50%;
-  transform: translateY(-50%);
-  z-index: 8;
-  pointer-events: none;
+  transform: translateY(-50%) scale(1);
+  z-index: 9;
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 12px 10px;
+  padding: 12px 9px;
   border-radius: 999px;
   color: #ffffff;
+  opacity: 1;
+  transition: opacity 0.34s ease, transform 0.34s ease;
+}
+
+.pv-gesture-meter.hiding {
+  opacity: 0;
+  transform: translateY(-50%) scale(0.92);
+  pointer-events: none;
 }
 
 .pv-gesture-meter.brightness {
@@ -2202,9 +2210,19 @@ select:focus-visible {
   right: 22px;
 }
 
+.pv-gesture-meter-hit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 98px;
+  cursor: pointer;
+  touch-action: none;
+}
+
 .pv-gesture-meter-track {
   position: relative;
-  width: 5px;
+  width: 6px;
   height: 92px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.22);
@@ -2212,12 +2230,14 @@ select:focus-visible {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  pointer-events: none;
 }
 
 .pv-gesture-meter-fill {
   width: 100%;
   border-radius: 999px;
   background: linear-gradient(180deg, #ffffff 0%, #38bdf8 100%);
+  transition: height 0.06s linear;
 }
 
 .pv-gesture-meter-val {
