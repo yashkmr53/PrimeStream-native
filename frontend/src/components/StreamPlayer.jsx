@@ -332,6 +332,9 @@ export default function StreamPlayer({
   const [translatedTick, setTranslatedTick] = useState(0);
   const translatedCacheRef = useRef(new Map());
   const translatingKeysRef = useRef(new Set());
+  const translateGenRef = useRef(0);
+  const currentTimeRef = useRef(0);
+  currentTimeRef.current = currentTime;
 
   const [hlsLevels, setHlsLevels] = useState([]);
   const [activeHlsLevel, setActiveHlsLevel] = useState(-1);
@@ -609,6 +612,10 @@ export default function StreamPlayer({
   const activeCue = activeCueIndex >= 0 ? parsedCues[activeCueIndex] : null;
 
   useEffect(() => {
+    translateGenRef.current += 1;
+  }, [activeTrack, parsedCues, liveTranslateLang]);
+
+  useEffect(() => {
     if (
       !activeTrack ||
       !parsedCues.length ||
@@ -618,14 +625,14 @@ export default function StreamPlayer({
       return undefined;
     }
 
-    // Find current or next upcoming cue index
+    // Find current or next upcoming cue index without tying cleanup to every timeupdate tick
     let startIdx = activeCueIndex;
     if (startIdx < 0) {
-      startIdx = parsedCues.findIndex((c) => c.end >= currentTime);
+      startIdx = parsedCues.findIndex((c) => c.end >= currentTimeRef.current);
     }
     if (startIdx < 0) return undefined;
 
-    const slice = parsedCues.slice(startIdx, startIdx + 8);
+    const slice = parsedCues.slice(startIdx, startIdx + 24);
     const toFetch = [];
     for (const cue of slice) {
       const cacheKey = `${activeTrack.iso2}|${liveTranslateLang}|${cue.text}`;
@@ -640,7 +647,7 @@ export default function StreamPlayer({
 
     for (const item of toFetch) translatingKeysRef.current.add(item.cacheKey);
 
-    let cancelled = false;
+    const requestGen = translateGenRef.current;
     translateTexts({
       texts: toFetch.map((x) => x.cue.text),
       sourceLang: activeTrack.iso2 || 'en',
@@ -650,20 +657,21 @@ export default function StreamPlayer({
         const list = res?.translations || [];
         toFetch.forEach((item, i) => {
           translatingKeysRef.current.delete(item.cacheKey);
-          if (list[i]) {
-            translatedCacheRef.current.set(item.cacheKey, list[i]);
+          const val = typeof list[i] === 'string' ? list[i].trim() : '';
+          if (val) {
+            translatedCacheRef.current.set(item.cacheKey, val);
           }
         });
-        if (!cancelled) setTranslatedTick((t) => t + 1);
+        if (requestGen === translateGenRef.current) {
+          setTranslatedTick((t) => t + 1);
+        }
       })
       .catch(() => {
         for (const item of toFetch) translatingKeysRef.current.delete(item.cacheKey);
       });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTrack, parsedCues, activeCueIndex, currentTime, liveTranslateLang]);
+    return undefined;
+  }, [activeTrack, parsedCues, activeCueIndex, liveTranslateLang]);
 
   const displayedCaption = useMemo(() => {
     if (!activeCue || activeSubKey === 'off') return '';
@@ -675,7 +683,7 @@ export default function StreamPlayer({
       return activeCue.text;
     }
     const key = `${activeTrack.iso2}|${liveTranslateLang}|${activeCue.text}`;
-    return translatedCacheRef.current.get(key) || activeCue.text;
+    return translatedCacheRef.current.get(key) || '';
   }, [activeCue, activeSubKey, activeTrack, liveTranslateLang, translatedTick]);
 
   const playbackUrl = useMemo(() => {

@@ -658,25 +658,58 @@ def fetch_opensubtitles(
     return result
 
 
+def _translate_single_line(text: str, src: str, tgt: str) -> str:
+    try:
+        resp = requests.get(
+            'https://translate.googleapis.com/translate_a/single',
+            params={'client': 'gtx', 'sl': src, 'tl': tgt, 'dt': 't', 'q': text},
+            timeout=5,
+        )
+        if resp.ok:
+            payload = resp.json()
+            if isinstance(payload, list) and payload and isinstance(payload[0], list):
+                translated = ''.join(seg[0] for seg in payload[0] if seg and seg[0]).strip()
+                if translated:
+                    return translated
+    except Exception:
+        pass
+
+    try:
+        resp = requests.get(
+            'https://api.mymemory.translated.net/get',
+            params={'q': text, 'langpair': f'{src}|{tgt}'},
+            timeout=5,
+        )
+        if resp.ok:
+            payload = resp.json()
+            translated = ((payload.get('responseData') or {}).get('translatedText') or '').strip()
+            if translated:
+                return translated
+    except Exception:
+        pass
+    return ''
+
+
 def translate_cue_texts(texts: list[str], source_lang: str = 'en', target_lang: str = 'hi') -> list[str]:
     src = _LANG_META_MAP.get(source_lang.lower(), (source_lang, source_lang[:2] or 'en'))[1]
     tgt = _LANG_META_MAP.get(target_lang.lower(), (target_lang, target_lang[:2] or 'en'))[1]
     if not texts or src == tgt:
         return texts
 
-    output = list(texts)
+    output = [''] * len(texts)
     missing_indices = []
+    missing_lines = {}
     for idx, txt in enumerate(texts):
-        clean = (txt or '').strip()
+        clean = (txt or '').replace('\n', ' ').strip()
         if not clean:
             continue
         cached = _TRANSLATE_CACHE.get((src, tgt, clean))
-        if cached is not None:
+        if cached:
             output[idx] = cached
         else:
             missing_indices.append(idx)
+            missing_lines[idx] = clean
 
-    # Batch up to ~400 chars per MyMemory request using newline separator
     pos = 0
     while pos < len(missing_indices):
         batch_indices = []
@@ -684,8 +717,8 @@ def translate_cue_texts(texts: list[str], source_lang: str = 'en', target_lang: 
         char_len = 0
         while pos < len(missing_indices):
             idx = missing_indices[pos]
-            line = (texts[idx] or '').replace('\n', ' ').strip()
-            if batch_lines and (char_len + len(line) + 1 > 400 or len(batch_lines) >= 8):
+            line = missing_lines[idx]
+            if batch_lines and (char_len + len(line) + 1 > 1200 or len(batch_lines) >= 15):
                 break
             batch_indices.append(idx)
             batch_lines.append(line)
@@ -693,28 +726,38 @@ def translate_cue_texts(texts: list[str], source_lang: str = 'en', target_lang: 
             pos += 1
 
         joined = '\n'.join(batch_lines)
+        resolved = False
         try:
             resp = requests.get(
-                'https://api.mymemory.translated.net/get',
-                params={'q': joined, 'langpair': f'{src}|{tgt}'},
+                'https://translate.googleapis.com/translate_a/single',
+                params={'client': 'gtx', 'sl': src, 'tl': tgt, 'dt': 't', 'q': joined},
                 timeout=6,
             )
             if resp.ok:
                 payload = resp.json()
-                translated_blob = (payload.get('responseData') or {}).get('translatedText') or ''
-                parts = translated_blob.split('\n')
-                if len(parts) == len(batch_indices):
-                    for idx, orig, tr in zip(batch_indices, batch_lines, parts):
-                        clean_tr = tr.strip() or orig
-                        _TRANSLATE_CACHE[(src, tgt, orig)] = clean_tr
-                        output[idx] = clean_tr
-                elif len(batch_indices) == 1 and translated_blob.strip():
-                    orig = batch_lines[0]
-                    clean_tr = translated_blob.strip()
-                    _TRANSLATE_CACHE[(src, tgt, orig)] = clean_tr
-                    output[batch_indices[0]] = clean_tr
+                if isinstance(payload, list) and payload and isinstance(payload[0], list):
+                    translated_blob = ''.join(seg[0] for seg in payload[0] if seg and seg[0])
+                    parts = [p.strip() for p in translated_blob.splitlines()]
+                    if len(parts) == len(batch_indices) and all(parts):
+                        for idx, orig, tr in zip(batch_indices, batch_lines, parts):
+                            _TRANSLATE_CACHE[(src, tgt, orig)] = tr
+                            output[idx] = tr
+                        resolved = True
         except Exception:
             pass
+
+        if not resolved:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                futures = {
+                    pool.submit(_translate_single_line, orig, src, tgt): (idx, orig)
+                    for idx, orig in zip(batch_indices, batch_lines)
+                }
+                for fut in as_completed(futures):
+                    idx, orig = futures[fut]
+                    tr = fut.result()
+                    if tr:
+                        _TRANSLATE_CACHE[(src, tgt, orig)] = tr
+                        output[idx] = tr
 
     return output
 
