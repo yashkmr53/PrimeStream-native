@@ -139,12 +139,29 @@ export default function StreamPlayer({
   const [isPip, setIsPip] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
-  const [viewportInfo, setViewportInfo] = useState(() => ({
-    isMobile: typeof window !== 'undefined' ? window.innerWidth <= 767 : false,
-    isPortrait: typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false,
-  }));
+  const [viewportInfo, setViewportInfo] = useState(() => {
+    if (typeof window === 'undefined') return { isMobile: false, isPortrait: false };
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const coarse = window.matchMedia?.('(pointer: coarse)')?.matches || false;
+    return {
+      isMobile: w <= 767 || (coarse && Math.min(w, h) <= 767),
+      isPortrait: h > w,
+    };
+  });
   const forceLandscape = viewportInfo.isMobile && viewportInfo.isPortrait;
   const swipeStartRef = useRef(null);
+  const stageRef = useRef(null);
+  const gestureRef = useRef(null);
+  const tapStateRef = useRef({
+    timerId: null,
+    lastTapAt: 0,
+    lastSide: null,
+    accumDelta: 0,
+    clearFeedbackTimer: null,
+  });
+  const [tapSeekFeedback, setTapSeekFeedback] = useState(null); // { side: 'left' | 'right', delta: number, key: number }
+  const [scrubPreview, setScrubPreview] = useState(null); // { time: number, delta: number }
 
   const [openMenu, setOpenMenu] = useState(null);
   const [activeSubKey, setActiveSubKey] = useState('off');
@@ -170,9 +187,12 @@ export default function StreamPlayer({
     document.body.style.overflow = 'hidden';
 
     function updateViewport() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const coarse = window.matchMedia?.('(pointer: coarse)')?.matches || false;
       setViewportInfo({
-        isMobile: window.innerWidth <= 767,
-        isPortrait: window.innerHeight > window.innerWidth,
+        isMobile: w <= 767 || (coarse && Math.min(w, h) <= 767),
+        isPortrait: h > w,
       });
     }
     window.addEventListener('resize', updateViewport);
@@ -187,6 +207,8 @@ export default function StreamPlayer({
       document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('resize', updateViewport);
       window.removeEventListener('orientationchange', updateViewport);
+      if (tapStateRef.current.timerId) clearTimeout(tapStateRef.current.timerId);
+      if (tapStateRef.current.clearFeedbackTimer) clearTimeout(tapStateRef.current.clearFeedbackTimer);
       screen.orientation?.unlock?.();
     };
   }, []);
@@ -287,6 +309,12 @@ export default function StreamPlayer({
       }
     }, 3500);
   }, [openMenu]);
+
+  const hideHud = useCallback(() => {
+    if (hideHudTimerRef.current) clearTimeout(hideHudTimerRef.current);
+    setOpenMenu(null);
+    setHudVisible(false);
+  }, []);
 
   useEffect(() => {
     bumpHud();
@@ -426,12 +454,15 @@ export default function StreamPlayer({
   }, [bumpHud]);
 
   const seekBy = useCallback(
-    (delta) => {
+    (delta, revealHud = true) => {
       const video = videoRef.current;
       if (!video) return;
       const target = Math.max(0, Math.min(video.duration || Infinity, video.currentTime + delta));
-      if (Number.isFinite(target)) video.currentTime = target;
-      bumpHud();
+      if (Number.isFinite(target)) {
+        video.currentTime = target;
+        setCurrentTime(target);
+      }
+      if (revealHud) bumpHud();
     },
     [bumpHud]
   );
@@ -629,8 +660,22 @@ export default function StreamPlayer({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const volumePct = muted ? 0 : Math.round(volume * 100);
 
+  function toStageVisualCoords(clientX, clientY) {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect) {
+      return { vx: clientX, vy: clientY, rx: 0.5, width: window.innerWidth || 1 };
+    }
+    if (forceLandscape) {
+      const width = rect.height || window.innerHeight || 1;
+      const rx = Math.max(0, Math.min(1, (clientY - rect.top) / width));
+      return { vx: clientY, vy: -clientX, rx, width };
+    }
+    const width = rect.width || window.innerWidth || 1;
+    const rx = Math.max(0, Math.min(1, (clientX - rect.left) / width));
+    return { vx: clientX, vy: clientY, rx, width };
+  }
+
   function handleOverlaySwipeStart(clientX, clientY, targetEl) {
-    bumpHud();
     if (
       targetEl?.closest?.('.pv-modern-seek, .pv-modern-vol, .pv-floating-drawer, .pv-sub-popover')
     ) {
@@ -667,6 +712,147 @@ export default function StreamPlayer({
     }
   }
 
+  function triggerDoubleTapSeek(side) {
+    const step = side === 'left' ? -10 : 10;
+    seekBy(step, false);
+
+    const prev = tapStateRef.current;
+    const withinChain = prev.lastSide === side && Date.now() - prev.lastTapAt < 850;
+    const accum = (withinChain ? prev.accumDelta : 0) + step;
+    prev.accumDelta = accum;
+    if (prev.clearFeedbackTimer) clearTimeout(prev.clearFeedbackTimer);
+    setTapSeekFeedback({ side, delta: accum, key: Date.now() });
+    prev.clearFeedbackTimer = setTimeout(() => {
+      prev.accumDelta = 0;
+      setTapSeekFeedback(null);
+    }, 780);
+  }
+
+  function handleStagePointerDown(e) {
+    if (!viewportInfo.isMobile || isFetchingInitial) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (
+      e.target?.closest?.(
+        '.pv-mobile-center-controls, .pv-player-hud, .pv-player-topbar, .pv-floating-drawer, .pv-sub-popover, .pv-player-status, .pv-player-toast'
+      )
+    ) {
+      return;
+    }
+    const { vx, vy, width } = toStageVisualCoords(e.clientX, e.clientY);
+    const startVideoTime = videoRef.current?.currentTime || currentTime || 0;
+    gestureRef.current = {
+      pointerId: e.pointerId,
+      startVx: vx,
+      startVy: vy,
+      width,
+      mode: 'pending',
+      startVideoTime,
+      previewTime: startVideoTime,
+    };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
+  }
+
+  function handleStagePointerMove(e) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+
+    const { vx, vy } = toStageVisualCoords(e.clientX, e.clientY);
+    const dvx = vx - g.startVx;
+    const dvy = vy - g.startVy;
+
+    if (g.mode === 'pending') {
+      if (Math.hypot(dvx, dvy) < 12) return;
+      if (Math.abs(dvx) >= Math.abs(dvy) * 1.15 && duration > 0) {
+        g.mode = 'scrub';
+        swipeStartRef.current = null;
+        if (tapStateRef.current.timerId) {
+          clearTimeout(tapStateRef.current.timerId);
+          tapStateRef.current.timerId = null;
+        }
+      } else {
+        g.mode = 'vertical';
+        return;
+      }
+    }
+
+    if (g.mode === 'scrub' && duration > 0) {
+      const scrubSpan = Math.max(60, Math.min(240, duration * 0.18));
+      const deltaSec = (dvx / Math.max(200, g.width)) * scrubSpan;
+      const target = Math.max(0, Math.min(duration, g.startVideoTime + deltaSec));
+      g.previewTime = target;
+      setScrubPreview({ time: target, delta: target - g.startVideoTime });
+      requestHoverThumb(target);
+    }
+  }
+
+  function handleStagePointerUp(e) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    gestureRef.current = null;
+
+    if (g.mode === 'scrub') {
+      if (videoRef.current && duration > 0) {
+        videoRef.current.currentTime = g.previewTime;
+      }
+      setCurrentTime(g.previewTime);
+      setScrubPreview(null);
+      bumpHud();
+      return;
+    }
+
+    if (g.mode === 'vertical') {
+      return;
+    }
+
+    // Standard Android mobile tap behavior:
+    // - Double tap left/right seeks -10s / +10s
+    // - Single tap ONLY toggles HUD visibility (never plays/pauses)
+    const { rx } = toStageVisualCoords(e.clientX, e.clientY);
+    const side = rx < 0.4 ? 'left' : rx > 0.6 ? 'right' : 'center';
+    const now = Date.now();
+    const tapState = tapStateRef.current;
+
+    if (
+      (side === 'left' || side === 'right') &&
+      tapState.lastSide === side &&
+      now - tapState.lastTapAt < 320
+    ) {
+      if (tapState.timerId) {
+        clearTimeout(tapState.timerId);
+        tapState.timerId = null;
+      }
+      tapState.lastTapAt = now;
+      tapState.lastSide = side;
+      triggerDoubleTapSeek(side);
+      return;
+    }
+
+    tapState.lastTapAt = now;
+    tapState.lastSide = side;
+    if (tapState.timerId) clearTimeout(tapState.timerId);
+    tapState.timerId = setTimeout(() => {
+      tapState.timerId = null;
+      if (openMenu) {
+        setOpenMenu(null);
+      } else if (hudVisible) {
+        hideHud();
+      } else {
+        bumpHud();
+      }
+    }, 230);
+  }
+
+  function handleStagePointerCancel(e) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    gestureRef.current = null;
+    if (scrubPreview) setScrubPreview(null);
+  }
+
   const allFlagged =
     streams.length > 0 && streams.every((_, idx) => Boolean(unavailableMap[idx]));
   const isFetchingInitial = loadingStreams && (!activeStream || allFlagged);
@@ -675,25 +861,21 @@ export default function StreamPlayer({
   return (
     <div
       ref={overlayRef}
-      className={`pv-player-overlay ${forceLandscape ? 'force-landscape' : ''}`}
+      className={`pv-player-overlay ${viewportInfo.isMobile ? 'mobile-player' : ''} ${
+        forceLandscape ? 'force-landscape' : ''
+      }`}
       role="dialog"
       aria-label={`Playing ${title}`}
-      onMouseMove={bumpHud}
-      onTouchStart={(e) => {
-        const t = e.touches[0];
-        if (t) handleOverlaySwipeStart(t.clientX, t.clientY, e.target);
-      }}
-      onTouchEnd={(e) => {
-        const t = e.changedTouches[0];
-        if (t) handleOverlaySwipeEnd(t.clientX, t.clientY);
+      onMouseMove={() => {
+        if (!viewportInfo.isMobile) bumpHud();
       }}
       onPointerDown={(e) => {
-        if (e.pointerType !== 'mouse') {
+        if (viewportInfo.isMobile || e.pointerType !== 'mouse') {
           handleOverlaySwipeStart(e.clientX, e.clientY, e.target);
         }
       }}
       onPointerUp={(e) => {
-        if (e.pointerType !== 'mouse') {
+        if (viewportInfo.isMobile || e.pointerType !== 'mouse') {
           handleOverlaySwipeEnd(e.clientX, e.clientY);
         }
       }}
@@ -704,23 +886,40 @@ export default function StreamPlayer({
             <ArrowLeftIcon size={15} />
             <span>Back</span>
           </button>
-          {subtitle && !isFetchingInitial && <div className="pv-player-subtitle">{subtitle}</div>}
+          {!isFetchingInitial && (
+            <div className="pv-player-identity">
+              {viewportInfo.isMobile && <div className="pv-player-title">{title}</div>}
+              {subtitle && <div className="pv-player-subtitle">{subtitle}</div>}
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {!isFetchingInitial && activeStream && !unavailableMap[activeIndex] && (
-            <div className="pv-glass-pill">
-              {currentMeta?.qualityLabel || 'Auto'} • {currentMeta?.languageLabel || 'Original'} •{' '}
-              {activeStream.providerName || activeStream.providerId}
-            </div>
-          )}
+          {!viewportInfo.isMobile &&
+            !isFetchingInitial &&
+            activeStream &&
+            !unavailableMap[activeIndex] && (
+              <div className="pv-glass-pill">
+                {currentMeta?.qualityLabel || 'Auto'} • {currentMeta?.languageLabel || 'Original'} •{' '}
+                {activeStream.providerName || activeStream.providerId}
+              </div>
+            )}
         </div>
       </div>
 
       <div
+        ref={stageRef}
         className="pv-player-stage"
-        onClick={() => !isFetchingInitial && togglePlay()}
-        onDoubleClick={toggleFullscreen}
+        onClick={() => {
+          if (!viewportInfo.isMobile && !isFetchingInitial) togglePlay();
+        }}
+        onDoubleClick={() => {
+          if (!viewportInfo.isMobile) toggleFullscreen();
+        }}
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
+        onPointerUp={handleStagePointerUp}
+        onPointerCancel={handleStagePointerCancel}
       >
         <video
           ref={videoRef}
@@ -777,31 +976,53 @@ export default function StreamPlayer({
           <div
             className={`pv-mobile-center-controls ${hudVisible ? 'visible' : 'auto-hide'}`}
             onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              className="pv-mobile-circle-btn"
-              onClick={() => seekBy(-10)}
-              aria-label="Mobile rewind 10 seconds"
-            >
-              <RewindIcon size={18} />
-            </button>
             <button
               type="button"
               className="pv-mobile-circle-btn main"
               onClick={togglePlay}
               aria-label={playing ? 'Mobile pause' : 'Mobile play'}
             >
-              {playing ? <PauseIcon size={24} /> : <PlayIcon size={24} />}
+              {playing ? <PauseIcon size={26} /> : <PlayIcon size={26} />}
             </button>
-            <button
-              type="button"
-              className="pv-mobile-circle-btn"
-              onClick={() => seekBy(10)}
-              aria-label="Mobile fast forward 10 seconds"
-            >
-              <ForwardIcon size={18} />
-            </button>
+          </div>
+        )}
+
+        {viewportInfo.isMobile && tapSeekFeedback && (
+          <div
+            key={tapSeekFeedback.key}
+            className={`pv-doubletap-ripple ${tapSeekFeedback.side}`}
+            aria-live="polite"
+          >
+            <div className="pv-doubletap-pill mac-glass">
+              {tapSeekFeedback.side === 'left' ? <RewindIcon size={18} /> : <ForwardIcon size={18} />}
+              <span>
+                {tapSeekFeedback.delta > 0 ? `+${tapSeekFeedback.delta}s` : `${tapSeekFeedback.delta}s`}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {viewportInfo.isMobile && scrubPreview && duration > 0 && (
+          <div className="pv-scrub-overlay mac-glass" aria-live="polite">
+            {hoverThumbUrl && (
+              <img src={hoverThumbUrl} alt="" className="pv-scrub-thumb" />
+            )}
+            <div className="pv-scrub-time-row">
+              <strong>{formatTime(scrubPreview.time)}</strong>
+              <span>/ {formatTime(duration)}</span>
+              <span className="pv-scrub-delta">
+                ({scrubPreview.delta >= 0 ? '+' : '-'}
+                {Math.round(Math.abs(scrubPreview.delta))}s)
+              </span>
+            </div>
+            <div className="pv-scrub-bar">
+              <div
+                className="pv-scrub-bar-fill"
+                style={{ width: `${Math.min(100, (scrubPreview.time / duration) * 100)}%` }}
+              />
+            </div>
           </div>
         )}
 
@@ -1085,7 +1306,9 @@ export default function StreamPlayer({
           </div>
 
           <div className="pv-seek-row">
-            <span className="pv-time">{formatTime(currentTime)}</span>
+            <span className="pv-time">
+              {formatTime(scrubPreview ? scrubPreview.time : currentTime)}
+            </span>
             <div
               ref={seekBarRef}
               className="pv-modern-seek"
@@ -1094,7 +1317,7 @@ export default function StreamPlayer({
               aria-label="Seek timeline"
               aria-valuemin={0}
               aria-valuemax={Math.floor(duration || 0)}
-              aria-valuenow={Math.floor(currentTime)}
+              aria-valuenow={Math.floor(scrubPreview ? scrubPreview.time : currentTime)}
               onPointerDown={handleSeekPointerDown}
               onPointerMove={(e) => {
                 const ratio = getRatioFromPointer(e.clientX, e.clientY, seekBarRef.current);
@@ -1108,7 +1331,16 @@ export default function StreamPlayer({
             >
               <div className="pv-modern-track">
                 <div className="pv-modern-buffered" style={{ width: `${bufferedPct}%` }} />
-                <div className="pv-modern-fill" style={{ width: `${progressPct}%` }} />
+                <div
+                  className="pv-modern-fill"
+                  style={{
+                    width: `${
+                      scrubPreview && duration > 0
+                        ? Math.min(100, (scrubPreview.time / duration) * 100)
+                        : progressPct
+                    }%`,
+                  }}
+                />
               </div>
               {hoverSeek && duration > 0 && (
                 <div
@@ -1130,7 +1362,7 @@ export default function StreamPlayer({
           </div>
 
           <div className="pv-glass-bar">
-            <div className="pv-ctrl-group">
+            <div className="pv-ctrl-group pv-mobile-hide-ctrl">
               <button
                 type="button"
                 className="pv-ctrl-btn primary"
@@ -1246,7 +1478,7 @@ export default function StreamPlayer({
 
               <button
                 type="button"
-                className={`pv-ctrl-btn ${openMenu === 'language' ? 'active' : ''}`}
+                className={`pv-ctrl-btn pv-mobile-hide-ctrl ${openMenu === 'language' ? 'active' : ''}`}
                 onClick={() => setOpenMenu((prev) => (prev === 'language' ? null : 'language'))}
                 aria-label="Audio language"
                 title="Language"
@@ -1257,7 +1489,7 @@ export default function StreamPlayer({
 
               <button
                 type="button"
-                className="pv-ctrl-btn"
+                className="pv-ctrl-btn pv-mobile-hide-ctrl"
                 onClick={() => {
                   const idx = SPEED_OPTIONS.indexOf(speed);
                   setSpeed(SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length]);
@@ -1294,7 +1526,7 @@ export default function StreamPlayer({
 
               <button
                 type="button"
-                className={`pv-ctrl-btn ${isPip ? 'active' : ''}`}
+                className={`pv-ctrl-btn pv-mobile-hide-ctrl ${isPip ? 'active' : ''}`}
                 onClick={togglePip}
                 aria-label="Picture in Picture"
                 title="Picture in Picture"
@@ -1304,7 +1536,7 @@ export default function StreamPlayer({
 
               <button
                 type="button"
-                className={`pv-ctrl-btn ${openMenu === 'sources' ? 'active' : ''}`}
+                className={`pv-ctrl-btn pv-mobile-hide-ctrl ${openMenu === 'sources' ? 'active' : ''}`}
                 onClick={() => setOpenMenu((prev) => (prev === 'sources' ? null : 'sources'))}
                 aria-label="Change stream"
                 title="Change stream"
