@@ -2176,6 +2176,54 @@ select:focus-visible {
   background: linear-gradient(90deg, #38bdf8 0%, #ffffff 100%);
 }
 
+.pv-gesture-meter {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 8;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px;
+  border-radius: 999px;
+  color: #ffffff;
+}
+
+.pv-gesture-meter.brightness {
+  left: 22px;
+}
+
+.pv-gesture-meter.volume {
+  right: 22px;
+}
+
+.pv-gesture-meter-track {
+  position: relative;
+  width: 5px;
+  height: 92px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.pv-gesture-meter-fill {
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff 0%, #38bdf8 100%);
+}
+
+.pv-gesture-meter-val {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+}
+
 @media (max-width: 900px) and (pointer: coarse) {
   .pv-episodes-ctrl-btn {
     display: none;

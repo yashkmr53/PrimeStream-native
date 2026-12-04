@@ -17,6 +17,7 @@ import {
   RewindIcon,
   SlidersIcon,
   SpeedIcon,
+  SunIcon,
   VolumeOffIcon,
   VolumeOnIcon,
   ZoomIcon,
@@ -166,6 +167,9 @@ export default function StreamPlayer({
   });
   const [tapSeekFeedback, setTapSeekFeedback] = useState(null); // { side: 'left' | 'right', delta: number, key: number }
   const [scrubPreview, setScrubPreview] = useState(null); // { time: number, delta: number }
+  const [brightness, setBrightness] = useState(1);
+  const [gestureMeter, setGestureMeter] = useState(null); // { type: 'brightness' | 'volume', pct: number }
+  const meterClearTimerRef = useRef(null);
 
   const [openMenu, setOpenMenu] = useState(null);
   const [activeSubKey, setActiveSubKey] = useState('off');
@@ -215,6 +219,7 @@ export default function StreamPlayer({
       window.removeEventListener('orientationchange', updateViewport);
       if (tapStateRef.current.timerId) clearTimeout(tapStateRef.current.timerId);
       if (tapStateRef.current.clearFeedbackTimer) clearTimeout(tapStateRef.current.clearFeedbackTimer);
+      if (meterClearTimerRef.current) clearTimeout(meterClearTimerRef.current);
       screen.orientation?.unlock?.();
     };
   }, []);
@@ -716,16 +721,37 @@ export default function StreamPlayer({
   function toStageVisualCoords(clientX, clientY) {
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) {
-      return { vx: clientX, vy: clientY, rx: 0.5, width: window.innerWidth || 1 };
+      return {
+        vx: clientX,
+        vy: clientY,
+        rx: 0.5,
+        width: window.innerWidth || 1,
+        height: window.innerHeight || 1,
+      };
     }
     if (forceLandscape) {
       const width = rect.height || window.innerHeight || 1;
+      const height = rect.width || window.innerWidth || 1;
       const rx = Math.max(0, Math.min(1, (clientY - rect.top) / width));
-      return { vx: clientY, vy: -clientX, rx, width };
+      return { vx: clientY, vy: -clientX, rx, width, height };
     }
     const width = rect.width || window.innerWidth || 1;
+    const height = rect.height || window.innerHeight || 1;
     const rx = Math.max(0, Math.min(1, (clientX - rect.left) / width));
-    return { vx: clientX, vy: clientY, rx, width };
+    return { vx: clientX, vy: clientY, rx, width, height };
+  }
+
+  function showGestureMeter(type, pct, autoHideMs = 0) {
+    if (meterClearTimerRef.current) {
+      clearTimeout(meterClearTimerRef.current);
+      meterClearTimerRef.current = null;
+    }
+    setGestureMeter({ type, pct });
+    if (autoHideMs > 0) {
+      meterClearTimerRef.current = setTimeout(() => {
+        setGestureMeter(null);
+      }, autoHideMs);
+    }
   }
 
   function handleOverlaySwipeStart(clientX, clientY, targetEl) {
@@ -791,16 +817,20 @@ export default function StreamPlayer({
     ) {
       return;
     }
-    const { vx, vy, width } = toStageVisualCoords(e.clientX, e.clientY);
+    const { vx, vy, rx, width, height } = toStageVisualCoords(e.clientX, e.clientY);
     const startVideoTime = videoRef.current?.currentTime || currentTime || 0;
     gestureRef.current = {
       pointerId: e.pointerId,
       startVx: vx,
       startVy: vy,
+      startRx: rx,
       width,
+      height,
       mode: 'pending',
       startVideoTime,
       previewTime: startVideoTime,
+      startBrightness: brightness,
+      startVolume: muted ? 0 : volume,
     };
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -826,6 +856,20 @@ export default function StreamPlayer({
           clearTimeout(tapStateRef.current.timerId);
           tapStateRef.current.timerId = null;
         }
+      } else if (g.startRx < 0.35) {
+        g.mode = 'brightness';
+        swipeStartRef.current = null;
+        if (tapStateRef.current.timerId) {
+          clearTimeout(tapStateRef.current.timerId);
+          tapStateRef.current.timerId = null;
+        }
+      } else if (g.startRx > 0.65) {
+        g.mode = 'volume';
+        swipeStartRef.current = null;
+        if (tapStateRef.current.timerId) {
+          clearTimeout(tapStateRef.current.timerId);
+          tapStateRef.current.timerId = null;
+        }
       } else {
         g.mode = 'vertical';
         return;
@@ -839,6 +883,28 @@ export default function StreamPlayer({
       g.previewTime = target;
       setScrubPreview({ time: target, delta: target - g.startVideoTime });
       requestHoverThumb(target);
+      return;
+    }
+
+    if (g.mode === 'brightness') {
+      const delta = (-dvy / Math.max(150, g.height * 0.65)) * 1.2;
+      const nextBrightness = Math.max(0.2, Math.min(1.4, g.startBrightness + delta));
+      setBrightness(nextBrightness);
+      const pct = Math.round(((nextBrightness - 0.2) / 1.2) * 100);
+      showGestureMeter('brightness', pct);
+      return;
+    }
+
+    if (g.mode === 'volume') {
+      const delta = -dvy / Math.max(150, g.height * 0.65);
+      const nextVol = Math.max(0, Math.min(1, g.startVolume + delta));
+      setVolume(nextVol);
+      setMuted(nextVol === 0);
+      if (videoRef.current) {
+        videoRef.current.volume = nextVol;
+        videoRef.current.muted = nextVol === 0;
+      }
+      showGestureMeter('volume', Math.round(nextVol * 100));
     }
   }
 
@@ -854,6 +920,14 @@ export default function StreamPlayer({
       setCurrentTime(g.previewTime);
       setScrubPreview(null);
       bumpHud();
+      return;
+    }
+
+    if (g.mode === 'brightness' || g.mode === 'volume') {
+      if (meterClearTimerRef.current) clearTimeout(meterClearTimerRef.current);
+      meterClearTimerRef.current = setTimeout(() => {
+        setGestureMeter(null);
+      }, 680);
       return;
     }
 
@@ -904,6 +978,7 @@ export default function StreamPlayer({
     if (!g || g.pointerId !== e.pointerId) return;
     gestureRef.current = null;
     if (scrubPreview) setScrubPreview(null);
+    if (gestureMeter) setGestureMeter(null);
   }
 
   const allFlagged =
@@ -989,6 +1064,7 @@ export default function StreamPlayer({
         <video
           ref={videoRef}
           className={`pv-video pv-zoom-${zoomMode.id}`}
+          style={brightness !== 1 ? { filter: `brightness(${brightness.toFixed(2)})` } : undefined}
           preload="auto"
           playsInline
           crossOrigin="anonymous"
@@ -1105,6 +1181,28 @@ export default function StreamPlayer({
                 style={{ width: `${Math.min(100, (scrubPreview.time / duration) * 100)}%` }}
               />
             </div>
+          </div>
+        )}
+
+        {viewportInfo.isMobile && gestureMeter && (
+          <div
+            className={`pv-gesture-meter mac-glass ${gestureMeter.type}`}
+            aria-live="polite"
+          >
+            {gestureMeter.type === 'brightness' ? (
+              <SunIcon size={16} />
+            ) : gestureMeter.pct === 0 ? (
+              <VolumeOffIcon size={16} />
+            ) : (
+              <VolumeOnIcon size={16} />
+            )}
+            <div className="pv-gesture-meter-track">
+              <div
+                className="pv-gesture-meter-fill"
+                style={{ height: `${gestureMeter.pct}%` }}
+              />
+            </div>
+            <span className="pv-gesture-meter-val">{gestureMeter.pct}%</span>
           </div>
         )}
 
