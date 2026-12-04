@@ -1,0 +1,14 @@
+{
+  "name": "nuvio-scraper-workbench",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-to-end test runner and frontend UI for Nuvio scraper providers",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "crypto-js": "^4.2.0"
+  }
+}

@@ -1,0 +1,285 @@
+import { useEffect, useState } from 'react';
+import { fetchTmdbDetails, fetchTmdbSeason } from '../api';
+import CleanTrailer from './CleanTrailer';
+import { ArrowLeftIcon, PlayIcon, StarIcon, VolumeOffIcon, VolumeOnIcon } from './Icons';
+
+export default function TitleDetail({
+  item,
+  providers,
+  selectedProvider,
+  setSelectedProvider,
+  trailerSuspended = false,
+  onBack,
+  onWatch,
+}) {
+  const [details, setDetails] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [seasonNum, setSeasonNum] = useState(1);
+  const [episodes, setEpisodes] = useState([]);
+  const [loadingEpisodes, setLoadingEpisodes] = useState(false);
+  const [backdropBroken, setBackdropBroken] = useState(false);
+  const [logoBroken, setLogoBroken] = useState(false);
+  const [trailerMuted, setTrailerMuted] = useState(true);
+  const [brokenCastIds, setBrokenCastIds] = useState(() => new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setDetails(null);
+    setEpisodes([]);
+    setBackdropBroken(false);
+    setLogoBroken(false);
+    setTrailerMuted(true);
+
+    fetchTmdbDetails(String(item.id), item.mediaType)
+      .then((data) => {
+        if (cancelled) return;
+        setDetails(data);
+        if (data.mediaType === 'tv' && data.seasons?.length) {
+          setSeasonNum(data.seasons[0].seasonNumber || 1);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [item.id, item.mediaType]);
+
+  useEffect(() => {
+    if (!details || details.mediaType !== 'tv') return undefined;
+    let cancelled = false;
+    setLoadingEpisodes(true);
+    fetchTmdbSeason(String(details.id), seasonNum)
+      .then((data) => {
+        if (!cancelled) setEpisodes(data.episodes || []);
+      })
+      .catch(() => {
+        if (!cancelled) setEpisodes([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingEpisodes(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [details, seasonNum]);
+
+  const info = details || item;
+  const backdrop = info.backdropUrl || info.posterUrl;
+  const trailerKey = info.trailerKey || item.trailerKey || null;
+  const cast = details?.cast || [];
+
+  return (
+    <main className="pv-detail-page">
+      <section className="pv-hero pv-detail-hero">
+        <div className="pv-detail-media">
+          {backdrop && !backdropBroken && (
+            <img
+              className="pv-hero-backdrop"
+              src={backdrop}
+              alt=""
+              onError={() => setBackdropBroken(true)}
+            />
+          )}
+          {trailerKey && !trailerSuspended && (
+            <CleanTrailer
+              trailerKey={trailerKey}
+              title={info.title}
+              muted={trailerMuted}
+            />
+          )}
+        </div>
+        <div className="pv-detail-scrim" />
+
+        <div className="pv-detail-topbar">
+          <button type="button" className="pv-glass-btn" onClick={onBack}>
+            <ArrowLeftIcon size={15} />
+            <span>Back</span>
+          </button>
+
+          {trailerKey && (
+            <button
+              type="button"
+              className="pv-glass-btn pv-glass-icon-btn"
+              onClick={() => setTrailerMuted((prev) => !prev)}
+              aria-label={trailerMuted ? 'Unmute trailer' : 'Mute trailer'}
+              title={trailerMuted ? 'Unmute trailer' : 'Mute trailer'}
+            >
+              {trailerMuted ? <VolumeOffIcon size={16} /> : <VolumeOnIcon size={16} />}
+            </button>
+          )}
+        </div>
+
+        <div className="pv-hero-content pv-detail-bottom-info">
+          {info.logoUrl && !logoBroken ? (
+            <img
+              className="pv-hero-logo"
+              src={info.logoUrl}
+              alt={info.title}
+              onError={() => setLogoBroken(true)}
+            />
+          ) : (
+            <h1 className="pv-hero-title">{info.title}</h1>
+          )}
+
+          <div className="pv-hero-meta">
+            <span className="pv-prime-badge">PrimeStream</span>
+            {info.rating ? (
+              <span className="pv-rating">
+                <StarIcon size={12} /> {info.rating}
+              </span>
+            ) : null}
+            {info.year && <span>{info.year}</span>}
+            {info.runtime ? <span>{info.runtime} min</span> : null}
+            {info.genres?.length ? <span>{info.genres.slice(0, 3).join(' • ')}</span> : null}
+          </div>
+
+          <p className="pv-hero-overview">
+            {info.overview || (loading ? 'Loading title details...' : 'No description available.')}
+          </p>
+
+          <div className="pv-hero-actions">
+            <button
+              type="button"
+              className="pv-watch-btn"
+              onClick={() =>
+                onWatch({
+                  title: info.title,
+                  logoUrl: info.logoUrl || null,
+                  mediaType: info.mediaType,
+                  tmdbId: String(info.id),
+                  season: info.mediaType === 'tv' ? seasonNum : null,
+                  episode: info.mediaType === 'tv' ? episodes[0]?.episodeNumber || 1 : null,
+                  subtitle:
+                    info.mediaType === 'tv'
+                      ? `Season ${seasonNum} • Episode ${episodes[0]?.episodeNumber || 1}`
+                      : info.year || '',
+                })
+              }
+            >
+              <PlayIcon size={15} />
+              <span>{info.mediaType === 'tv' ? 'Watch S1 E1' : 'Watch Now'}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {cast.length > 0 && (
+        <section className="pv-cast-section" aria-label="Cast">
+          <h3 className="pv-detail-subheading">Cast</h3>
+          <div className="pv-cast-rail">
+            {cast.map((person) => {
+              const showPhoto = person.profileUrl && !brokenCastIds.has(person.id);
+              const initials = person.name
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((w) => w[0]?.toUpperCase() || '')
+                .join('');
+              return (
+                <div key={`${person.id}-${person.name}`} className="pv-cast-card">
+                  <div className="pv-cast-avatar">
+                    {showPhoto ? (
+                      <img
+                        src={person.profileUrl}
+                        alt={person.name}
+                        loading="lazy"
+                        onError={() =>
+                          setBrokenCastIds((prev) => {
+                            const next = new Set(prev);
+                            next.add(person.id);
+                            return next;
+                          })
+                        }
+                      />
+                    ) : (
+                      <span>{initials || '?'}</span>
+                    )}
+                  </div>
+                  <div className="pv-cast-name">{person.name}</div>
+                  {person.character && <div className="pv-cast-role">{person.character}</div>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {info.mediaType === 'tv' && (
+        <section className="pv-episodes-section">
+          <div className="pv-episodes-header">
+            <h3 className="pv-detail-subheading">Episodes</h3>
+            {details?.seasons?.length > 0 && (
+              <select
+                className="pv-season-select"
+                value={seasonNum}
+                onChange={(e) => setSeasonNum(Number(e.target.value))}
+                aria-label="Select season"
+              >
+                {details.seasons.map((s) => (
+                  <option key={s.seasonNumber} value={s.seasonNumber}>
+                    {s.name || `Season ${s.seasonNumber}`} ({s.episodeCount} eps)
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {loadingEpisodes ? (
+            <p className="pv-section-sub">Loading episodes...</p>
+          ) : (
+            <div className="pv-episodes-list">
+              {episodes.map((ep) => (
+                <button
+                  key={ep.episodeNumber}
+                  type="button"
+                  className="pv-episode-row"
+                  onClick={() =>
+                    onWatch({
+                      title: info.title,
+                      logoUrl: info.logoUrl || null,
+                      mediaType: 'tv',
+                      tmdbId: String(info.id),
+                      season: seasonNum,
+                      episode: ep.episodeNumber,
+                      subtitle: `Season ${seasonNum} • Episode ${ep.episodeNumber}: ${ep.name}`,
+                    })
+                  }
+                >
+                  <div className="pv-ep-thumb-wrap">
+                    {ep.stillUrl ? (
+                      <img className="pv-episode-thumb" src={ep.stillUrl} alt={ep.name} />
+                    ) : (
+                      <div className="pv-episode-thumb pv-episode-fallback">
+                        <span>S{seasonNum} E{ep.episodeNumber}</span>
+                      </div>
+                    )}
+                    <span className="pv-ep-num-badge">E{ep.episodeNumber}</span>
+                    <span className="pv-ep-play-badge" aria-hidden="true">
+                      <PlayIcon size={13} />
+                    </span>
+                  </div>
+                  <div className="pv-episode-info">
+                    <div className="pv-episode-title">
+                      <span className="pv-episode-name">
+                        {ep.episodeNumber}. {ep.name}
+                      </span>
+                      {ep.runtime ? (
+                        <span className="pv-ep-runtime-pill">{ep.runtime}m</span>
+                      ) : null}
+                    </div>
+                    {ep.overview && <div className="pv-episode-overview">{ep.overview}</div>}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </main>
+  );
+}
