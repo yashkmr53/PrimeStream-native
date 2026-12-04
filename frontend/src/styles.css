@@ -2034,6 +2034,9 @@ select:focus-visible {
 
 .pv-player-overlay.mobile-player .pv-mobile-center-controls {
   position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   z-index: 6;
   display: flex;
   align-items: center;
@@ -2044,7 +2047,7 @@ select:focus-visible {
 .pv-player-overlay.mobile-player .pv-mobile-center-controls.auto-hide {
   opacity: 0;
   pointer-events: none;
-  transform: scale(0.92);
+  transform: translate(-50%, -50%) scale(0.92);
 }
 
 .pv-player-overlay.mobile-player .pv-mobile-circle-btn.main {
