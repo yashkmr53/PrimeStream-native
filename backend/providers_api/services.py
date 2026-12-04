@@ -289,7 +289,7 @@ def get_tmdb_details(tmdb_id: str, media_type: str = 'movie', api_key: str = '')
         f'{TMDB_BASE_URL}/{kind}/{tmdb_id}',
         params={
             'api_key': key,
-            'append_to_response': 'images,videos,credits',
+            'append_to_response': 'images,videos,credits,recommendations,similar',
             'include_image_language': 'en,null',
         },
         timeout=12,
@@ -318,6 +318,24 @@ def get_tmdb_details(tmdb_id: str, media_type: str = 'movie', api_key: str = '')
         if c.get('name')
     ]
 
+    recommendations = []
+    seen_rec_ids = {str(data.get('id'))}
+    raw_rec_pool = [
+        *((data.get('recommendations') or {}).get('results', []) or []),
+        *((data.get('similar') or {}).get('results', []) or []),
+    ]
+    for rec in raw_rec_pool:
+        formatted = _format_tmdb_item(rec, forced_type=kind)
+        if not formatted or not formatted.get('posterUrl'):
+            continue
+        rec_key = str(formatted.get('id'))
+        if rec_key in seen_rec_ids:
+            continue
+        seen_rec_ids.add(rec_key)
+        recommendations.append(formatted)
+        if len(recommendations) >= 16:
+            break
+
     poster = data.get('poster_path')
     backdrop = data.get('backdrop_path')
     date = data.get('release_date') or data.get('first_air_date') or ''
@@ -340,6 +358,7 @@ def get_tmdb_details(tmdb_id: str, media_type: str = 'movie', api_key: str = '')
         'genres': genres,
         'cast': cast,
         'seasons': seasons,
+        'recommendations': recommendations,
     }
 
 

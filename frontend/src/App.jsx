@@ -14,6 +14,15 @@ import SearchResults from './components/SearchResults';
 import TitleDetail from './components/TitleDetail';
 import StreamPlayer from './components/StreamPlayer';
 import MobileBottomNav from './components/MobileBottomNav';
+import {
+  getResumeTimeForItem,
+  loadRecentWatched,
+  loadWatchLater,
+  removeRecentWatched,
+  removeWatchLaterItem,
+  toggleWatchLaterItem,
+  upsertRecentWatched,
+} from './storage';
 
 const PRIORITY_PROVIDERS = [
   'brellor',
@@ -155,6 +164,8 @@ export default function App() {
   const [playerTarget, setPlayerTarget] = useState(null);
   const [pipMode, setPipMode] = useState(null); // null | 'native' | 'mini'
   const [playerEpisodes, setPlayerEpisodes] = useState([]);
+  const [recentWatched, setRecentWatched] = useState(() => loadRecentWatched());
+  const [watchlist, setWatchlist] = useState(() => loadWatchLater());
   const [streams, setStreams] = useState([]);
   const [activeStreamIndex, setActiveStreamIndex] = useState(0);
   const [loadingStreams, setLoadingStreams] = useState(false);
@@ -166,10 +177,14 @@ export default function App() {
   const selectedProviderRef = useRef('auto');
   const selectedTitleRef = useRef(null);
   const pipModeRef = useRef(null);
+  const recentWatchedRef = useRef(recentWatched);
+  const playerTargetRef = useRef(playerTarget);
   providersRef.current = providers;
   selectedProviderRef.current = selectedProvider;
   selectedTitleRef.current = selectedTitle;
   pipModeRef.current = pipMode;
+  recentWatchedRef.current = recentWatched;
+  playerTargetRef.current = playerTarget;
 
   const buildProviderQueue = useCallback((mediaType) => {
     const sel = selectedProviderRef.current;
@@ -255,10 +270,39 @@ export default function App() {
       }
       setPipMode(null);
       const sessionId = ++playbackSessionRef.current;
-      setPlayerTarget(target);
+      const resumeSec =
+        typeof target.initialTime === 'number'
+          ? target.initialTime
+          : getResumeTimeForItem(
+              recentWatchedRef.current,
+              target.tmdbId,
+              target.mediaType,
+              target.season,
+              target.episode
+            );
+      const nextTarget = { ...target, initialTime: resumeSec };
+      setPlayerTarget(nextTarget);
       setStreams([]);
       setActiveStreamIndex(0);
       setStreamError('');
+
+      setRecentWatched(
+        upsertRecentWatched({
+          id: target.tmdbId,
+          mediaType: target.mediaType,
+          title: target.title,
+          posterUrl: target.posterUrl || null,
+          backdropUrl: target.backdropUrl || null,
+          logoUrl: target.logoUrl || null,
+          year: target.year || '',
+          rating: target.rating ?? null,
+          overview: target.overview || '',
+          season: target.season,
+          episode: target.episode,
+          subtitle: target.subtitle,
+          currentTime: resumeSec,
+        })
+      );
 
       if (!skipUrlPush) {
         const cur = readUrlState();
@@ -272,7 +316,7 @@ export default function App() {
         });
       }
 
-      if (!target.logoUrl) {
+      if (!target.logoUrl || !target.posterUrl) {
         fetchTmdbDetails(target.tmdbId, target.mediaType)
           .then((details) => {
             if (playbackSessionRef.current === sessionId && details) {
@@ -282,8 +326,30 @@ export default function App() {
                       ...prev,
                       title: details.title || prev.title,
                       logoUrl: details.logoUrl || prev.logoUrl,
+                      posterUrl: details.posterUrl || prev.posterUrl,
+                      backdropUrl: details.backdropUrl || prev.backdropUrl,
+                      year: details.year || prev.year,
+                      rating: details.rating ?? prev.rating,
+                      overview: details.overview || prev.overview,
                     }
                   : prev
+              );
+              setRecentWatched(
+                upsertRecentWatched({
+                  id: target.tmdbId,
+                  mediaType: target.mediaType,
+                  title: details.title || target.title,
+                  posterUrl: details.posterUrl || target.posterUrl || null,
+                  backdropUrl: details.backdropUrl || target.backdropUrl || null,
+                  logoUrl: details.logoUrl || target.logoUrl || null,
+                  year: details.year || target.year || '',
+                  rating: details.rating ?? target.rating ?? null,
+                  overview: details.overview || target.overview || '',
+                  trailerKey: details.trailerKey || null,
+                  season: target.season,
+                  episode: target.episode,
+                  subtitle: target.subtitle,
+                })
               );
             }
           })
@@ -473,7 +539,44 @@ export default function App() {
       type: item.mediaType,
       id: item.id,
     });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  function handleToggleWatchLater(item) {
+    const { list } = toggleWatchLaterItem(item);
+    setWatchlist(list);
+  }
+
+  function handleRemoveRecent(item) {
+    setRecentWatched(removeRecentWatched(item.id, item.mediaType));
+  }
+
+  function handleRemoveWatchLater(item) {
+    setWatchlist(removeWatchLaterItem(item.id, item.mediaType));
+  }
+
+  const handlePlayerProgress = useCallback(({ currentTime, duration }) => {
+    const cur = playerTargetRef.current;
+    if (!cur) return;
+    setRecentWatched(
+      upsertRecentWatched({
+        id: cur.tmdbId,
+        mediaType: cur.mediaType,
+        title: cur.title,
+        posterUrl: cur.posterUrl || null,
+        backdropUrl: cur.backdropUrl || null,
+        logoUrl: cur.logoUrl || null,
+        year: cur.year || '',
+        rating: cur.rating ?? null,
+        overview: cur.overview || '',
+        season: cur.season,
+        episode: cur.episode,
+        subtitle: cur.subtitle,
+        currentTime,
+        duration,
+      })
+    );
+  }, []);
 
   async function handleLoadMoreSources() {
     if (!playerTarget || !remainingBatchProviders.length) return;
@@ -599,6 +702,20 @@ export default function App() {
       ? homeFeed.shelves.filter((s) => s.id === 'latestSeries' || s.id === 'popularSeries')
       : homeFeed.shelves;
 
+  const visibleRecent =
+    homeCategory === 'movies'
+      ? recentWatched.filter((i) => i.mediaType === 'movie')
+      : homeCategory === 'series'
+      ? recentWatched.filter((i) => i.mediaType === 'tv')
+      : recentWatched;
+
+  const visibleWatchlist =
+    homeCategory === 'movies'
+      ? watchlist.filter((i) => i.mediaType === 'movie')
+      : homeCategory === 'series'
+      ? watchlist.filter((i) => i.mediaType === 'tv')
+      : watchlist;
+
   return (
     <div className="pv-app">
       <Navbar
@@ -636,10 +753,29 @@ export default function App() {
               <HeroCarousel
                 items={visibleFeatured.length ? visibleFeatured : homeFeed.featured}
                 pausedExternal={Boolean(playerTarget)}
+                watchlist={watchlist}
+                onToggleWatchLater={handleToggleWatchLater}
                 onSelectTitle={handleSelectTitle}
                 onWatch={startPlayback}
               />
               <div className="atv-shelves-wrap">
+                {visibleRecent.length > 0 && (
+                  <MediaShelf
+                    title="Recently Watched"
+                    items={visibleRecent}
+                    showProgress
+                    onSelectTitle={handleSelectTitle}
+                    onRemoveItem={handleRemoveRecent}
+                  />
+                )}
+                {visibleWatchlist.length > 0 && (
+                  <MediaShelf
+                    title="Watch Later"
+                    items={visibleWatchlist}
+                    onSelectTitle={handleSelectTitle}
+                    onRemoveItem={handleRemoveWatchLater}
+                  />
+                )}
                 {visibleShelves.map((shelf) => (
                   <MediaShelf
                     key={shelf.id}
@@ -670,6 +806,10 @@ export default function App() {
           providers={providers}
           selectedProvider={selectedProvider}
           setSelectedProvider={setSelectedProvider}
+          watchlist={watchlist}
+          recentWatched={recentWatched}
+          onToggleWatchLater={handleToggleWatchLater}
+          onSelectTitle={handleSelectTitle}
           trailerSuspended={Boolean(playerTarget)}
           onBack={handleBackFromDetail}
           onWatch={startPlayback}
@@ -692,6 +832,7 @@ export default function App() {
               ...playerTarget,
               season: seasonNum,
               episode: nextEp.episodeNumber,
+              initialTime: undefined,
               subtitle: `Season ${seasonNum} • Episode ${nextEp.episodeNumber}: ${nextEp.name}`,
             });
           }}
@@ -705,6 +846,8 @@ export default function App() {
           pipMode={pipMode}
           onEnterPip={handleEnterPip}
           onRestoreFromPip={handleRestoreFromPip}
+          initialTime={playerTarget.initialTime || 0}
+          onProgress={handlePlayerProgress}
           onClose={handleClosePlayer}
         />
       )}

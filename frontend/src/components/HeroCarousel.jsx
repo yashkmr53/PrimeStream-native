@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import CleanTrailer from './CleanTrailer';
-import { PlayIcon, StarIcon, VolumeOffIcon, VolumeOnIcon } from './Icons';
+import { BookmarkIcon, PlayIcon, StarIcon, VolumeOffIcon, VolumeOnIcon } from './Icons';
+import { isInWatchLater } from '../storage';
 
-export default function HeroCarousel({ items, pausedExternal = false, onSelectTitle, onWatch }) {
+export default function HeroCarousel({
+  items,
+  pausedExternal = false,
+  watchlist = [],
+  onToggleWatchLater,
+  onSelectTitle,
+  onWatch,
+}) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [trailerMuted, setTrailerMuted] = useState(true);
@@ -145,6 +153,12 @@ export default function HeroCarousel({ items, pausedExternal = false, onSelectTi
               onClick={() =>
                 onWatch({
                   title: current.title,
+                  logoUrl: current.logoUrl || null,
+                  posterUrl: current.posterUrl || null,
+                  backdropUrl: current.backdropUrl || null,
+                  year: current.year || '',
+                  rating: current.rating ?? null,
+                  overview: current.overview || '',
                   mediaType: current.mediaType,
                   tmdbId: String(current.id),
                   season: current.mediaType === 'tv' ? 1 : null,
@@ -163,6 +177,30 @@ export default function HeroCarousel({ items, pausedExternal = false, onSelectTi
             >
               More Info
             </button>
+            {onToggleWatchLater && (
+              <button
+                type="button"
+                className={`atv-mute-btn ${
+                  isInWatchLater(watchlist, current.id, current.mediaType) ? 'saved' : ''
+                }`}
+                onClick={() => onToggleWatchLater(current)}
+                aria-label={
+                  isInWatchLater(watchlist, current.id, current.mediaType)
+                    ? 'Remove from Watch Later'
+                    : 'Save to Watch Later'
+                }
+                title={
+                  isInWatchLater(watchlist, current.id, current.mediaType)
+                    ? 'Saved to Watch Later'
+                    : 'Save to Watch Later'
+                }
+              >
+                <BookmarkIcon
+                  size={16}
+                  filled={isInWatchLater(watchlist, current.id, current.mediaType)}
+                />
+              </button>
+            )}
             {current.trailerKey && (
               <button
                 type="button"

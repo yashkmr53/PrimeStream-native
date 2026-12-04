@@ -342,6 +342,12 @@ select:focus-visible {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.1) 100%);
 }
 
+.atv-mute-btn.saved {
+  background: rgba(0, 168, 225, 0.28);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #38bdf8;
+}
+
 .atv-hero-slide.active .atv-hero-img {
   animation: atv-ken-burns 8s ease-out forwards;
 }
@@ -791,6 +797,55 @@ select:focus-visible {
   transform: translate(-50%, -50%) scale(1);
 }
 
+.pv-card-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(9, 15, 22, 0.65);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f8fafc;
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+.pv-card:hover .pv-card-remove,
+.pv-card:focus-within .pv-card-remove {
+  opacity: 1;
+}
+
+.pv-card-remove:hover {
+  background: rgba(239, 68, 68, 0.85);
+  transform: scale(1.08);
+}
+
+.pv-card-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  z-index: 2;
+}
+
+.pv-card-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8 0%, #00a8e1 100%);
+  border-radius: 0 2px 2px 0;
+}
+
 .pv-card-overlay-info {
   position: absolute;
   left: 0;
@@ -1126,6 +1181,26 @@ select:focus-visible {
 .pv-watch-btn:hover {
   background: #e2e8f0;
   transform: translateY(-1px);
+}
+
+.pv-watchlist-btn {
+  min-height: 46px;
+  padding: 11px 20px;
+  border-radius: 9px;
+  font-size: 14.5px;
+}
+
+.pv-watchlist-btn.active {
+  background: linear-gradient(135deg, rgba(0, 168, 225, 0.34) 0%, rgba(14, 165, 233, 0.22) 100%);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #e0f2fe;
+}
+
+.pv-recommendations-section {
+  padding: 16px var(--pv-gutter) 52px;
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
 }
 
 .pv-source-select {
@@ -2502,6 +2577,9 @@ select:focus-visible {
   }
   .pv-card-play {
     display: none;
+  }
+  .pv-card-remove {
+    opacity: 0.9;
   }
   .pv-nav {
     flex-wrap: nowrap;

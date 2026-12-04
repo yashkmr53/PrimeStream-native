@@ -264,12 +264,18 @@ export default function StreamPlayer({
   pipMode = null,
   onEnterPip,
   onRestoreFromPip,
+  initialTime = 0,
+  onProgress,
   onClose,
 }) {
   const overlayRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const hideHudTimerRef = useRef(null);
+  const resumeAppliedRef = useRef(false);
+  const lastProgressFlushRef = useRef(0);
+  const onProgressRef = useRef(onProgress);
+  onProgressRef.current = onProgress;
 
   const [logoBroken, setLogoBroken] = useState(false);
   const [zoomIndex, setZoomIndex] = useState(0); // 0 = 'fill' default
@@ -388,7 +394,23 @@ export default function StreamPlayer({
     setLogoBroken(false);
   }, [logoUrl]);
 
+  const flushProgress = useCallback((force = false) => {
+    const v = videoRef.current;
+    if (!v || !onProgressRef.current) return;
+    const dur = v.duration;
+    if (!Number.isFinite(dur) || dur < MIN_DURATION_SEC) return;
+    const now = Date.now();
+    if (!force && now - lastProgressFlushRef.current < 5000) return;
+    lastProgressFlushRef.current = now;
+    onProgressRef.current({
+      currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+      duration: dur,
+    });
+  }, []);
+
   useEffect(() => {
+    resumeAppliedRef.current = false;
+    lastProgressFlushRef.current = 0;
     unavailableRef.current = {};
     setUnavailableMap({});
     setPlaybackError('');
@@ -400,7 +422,10 @@ export default function StreamPlayer({
     setOpenMenu(null);
     thumbCacheRef.current.clear();
     setHoverThumbUrl('');
-  }, [title, subtitle]);
+    return () => {
+      flushProgress(true);
+    };
+  }, [title, subtitle, flushProgress]);
 
   const enrichedStreams = useMemo(
     () =>
@@ -1591,10 +1616,14 @@ export default function StreamPlayer({
           onCanPlay={(e) => markVideoPlayable(e.currentTarget)}
           onWaiting={() => setVideoBuffering(true)}
           onStalled={() => setVideoBuffering(true)}
-          onPause={() => setPlaying(false)}
+          onPause={() => {
+            setPlaying(false);
+            flushProgress(true);
+          }}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
             setCurrentTime(v.currentTime);
+            flushProgress(false);
             if (v.buffered?.length && v.duration > 0) {
               const end = v.buffered.end(v.buffered.length - 1);
               setBufferedPct(Math.min(100, (end / v.duration) * 100));
@@ -1608,12 +1637,23 @@ export default function StreamPlayer({
             }
           }}
           onLoadedMetadata={(e) => {
-            const dur = e.currentTarget.duration;
+            const v = e.currentTarget;
+            const dur = v.duration;
             setDuration(Number.isFinite(dur) ? dur : 0);
             if (Number.isFinite(dur) && dur > 0 && dur < MIN_DURATION_SEC) {
               setVideoReady(false);
               setVideoBuffering(true);
               markUnavailableAndAdvance(activeIndex, '< 5 min');
+              return;
+            }
+            if (
+              !resumeAppliedRef.current &&
+              initialTime >= 15 &&
+              (!Number.isFinite(dur) || dur <= 0 || initialTime < dur * 0.92)
+            ) {
+              resumeAppliedRef.current = true;
+              v.currentTime = initialTime;
+              setCurrentTime(initialTime);
             }
           }}
           onEnded={() => {

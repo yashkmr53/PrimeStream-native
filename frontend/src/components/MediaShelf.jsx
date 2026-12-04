@@ -1,7 +1,13 @@
 import { useRef, useState } from 'react';
 import { PlayIcon, StarIcon } from './Icons';
 
-export default function MediaShelf({ title, items, onSelectTitle }) {
+export default function MediaShelf({
+  title,
+  items,
+  showProgress = false,
+  onSelectTitle,
+  onRemoveItem,
+}) {
   const railRef = useRef(null);
   const [brokenIds, setBrokenIds] = useState(() => new Set());
 
@@ -40,13 +46,33 @@ export default function MediaShelf({ title, items, onSelectTitle }) {
 
       <div className="atv-shelf-rail" ref={railRef}>
         {items.map((item) => {
-          const posterSrc = !brokenIds.has(item.id) ? item.posterUrl : null;
+          const posterSrc = !brokenIds.has(item.id)
+            ? item.posterUrl || item.backdropUrl
+            : null;
+          const badgeText =
+            showProgress && item.mediaType === 'tv' && item.season && item.episode
+              ? `S${item.season} E${item.episode}`
+              : item.mediaType === 'tv'
+              ? 'Series'
+              : 'Film';
+          const progressPct =
+            showProgress && typeof item.progressPct === 'number' && item.progressPct > 0
+              ? Math.min(100, Math.max(4, item.progressPct))
+              : 0;
+
           return (
-            <button
+            <div
               key={`${item.mediaType}-${item.id}`}
-              type="button"
+              role="button"
+              tabIndex={0}
               className="pv-card atv-shelf-card"
               onClick={() => onSelectTitle(item)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectTitle(item);
+                }
+              }}
             >
               <div className="pv-card-poster-wrap">
                 {posterSrc ? (
@@ -70,7 +96,21 @@ export default function MediaShelf({ title, items, onSelectTitle }) {
                   </div>
                 )}
                 <div className="pv-card-scrim" />
-                <span className="pv-card-type">{item.mediaType === 'tv' ? 'Series' : 'Film'}</span>
+                <span className="pv-card-type">{badgeText}</span>
+                {onRemoveItem && (
+                  <button
+                    type="button"
+                    className="pv-card-remove"
+                    aria-label={`Remove ${item.title} from ${title}`}
+                    title="Remove"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveItem(item);
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
                 <span className="pv-card-play" aria-hidden="true">
                   <PlayIcon size={16} />
                 </span>
@@ -85,8 +125,16 @@ export default function MediaShelf({ title, items, onSelectTitle }) {
                     ) : null}
                   </div>
                 </div>
+                {progressPct > 0 && (
+                  <div className="pv-card-progress-track" aria-hidden="true">
+                    <div
+                      className="pv-card-progress-fill"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                )}
               </div>
-            </button>
+            </div>
           );
         })}
       </div>

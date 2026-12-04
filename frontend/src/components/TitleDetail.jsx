@@ -6,13 +6,26 @@ import {
   getCachedTmdbSeason,
 } from '../api';
 import CleanTrailer from './CleanTrailer';
-import { ArrowLeftIcon, PlayIcon, StarIcon, VolumeOffIcon, VolumeOnIcon } from './Icons';
+import MediaShelf from './MediaShelf';
+import {
+  ArrowLeftIcon,
+  BookmarkIcon,
+  PlayIcon,
+  StarIcon,
+  VolumeOffIcon,
+  VolumeOnIcon,
+} from './Icons';
+import { getResumeTimeForItem, isInWatchLater } from '../storage';
 
 export default function TitleDetail({
   item,
   providers,
   selectedProvider,
   setSelectedProvider,
+  watchlist = [],
+  recentWatched = [],
+  onToggleWatchLater,
+  onSelectTitle,
   trailerSuspended = false,
   onBack,
   onWatch,
@@ -111,6 +124,32 @@ export default function TitleDetail({
   const backdrop = info.backdropUrl || info.posterUrl;
   const trailerKey = info.trailerKey || item.trailerKey || null;
   const cast = details?.cast || [];
+  const recommendations = details?.recommendations || [];
+  const saved = isInWatchLater(watchlist, info.id, info.mediaType);
+  const recentMatch = (recentWatched || []).find(
+    (r) => String(r.id) === normalizedId && r.mediaType === (info.mediaType === 'tv' ? 'tv' : 'movie')
+  );
+  const resumeSeason =
+    info.mediaType === 'tv' ? recentMatch?.season || seasonNum : null;
+  const resumeEpisode =
+    info.mediaType === 'tv'
+      ? recentMatch?.episode || episodes[0]?.episodeNumber || 1
+      : null;
+  const resumeTime = getResumeTimeForItem(
+    recentWatched,
+    normalizedId,
+    info.mediaType,
+    resumeSeason,
+    resumeEpisode
+  );
+  const primaryWatchLabel =
+    info.mediaType === 'tv'
+      ? resumeTime > 0
+        ? `Resume S${resumeSeason} E${resumeEpisode}`
+        : `Watch S${resumeSeason} E${resumeEpisode}`
+      : resumeTime > 0
+      ? `Resume (${Math.max(1, Math.round(resumeTime / 60))}m)`
+      : 'Watch Now';
   const trailerReady = Boolean(trailerKey) && readyTrailerKey === trailerKey && !trailerSuspended;
 
   return (
@@ -193,20 +232,37 @@ export default function TitleDetail({
                 onWatch({
                   title: info.title,
                   logoUrl: info.logoUrl || null,
+                  posterUrl: info.posterUrl || null,
+                  backdropUrl: info.backdropUrl || null,
+                  year: info.year || '',
+                  rating: info.rating ?? null,
+                  overview: info.overview || '',
                   mediaType: info.mediaType,
                   tmdbId: String(info.id),
-                  season: info.mediaType === 'tv' ? seasonNum : null,
-                  episode: info.mediaType === 'tv' ? episodes[0]?.episodeNumber || 1 : null,
+                  season: info.mediaType === 'tv' ? resumeSeason : null,
+                  episode: info.mediaType === 'tv' ? resumeEpisode : null,
+                  initialTime: resumeTime,
                   subtitle:
                     info.mediaType === 'tv'
-                      ? `Season ${seasonNum} • Episode ${episodes[0]?.episodeNumber || 1}`
+                      ? `Season ${resumeSeason} • Episode ${resumeEpisode}`
                       : info.year || '',
                 })
               }
             >
               <PlayIcon size={15} />
-              <span>{info.mediaType === 'tv' ? 'Watch S1 E1' : 'Watch Now'}</span>
+              <span>{primaryWatchLabel}</span>
             </button>
+
+            {onToggleWatchLater && (
+              <button
+                type="button"
+                className={`pv-glass-btn pv-watchlist-btn ${saved ? 'active' : ''}`}
+                onClick={() => onToggleWatchLater(info)}
+              >
+                <BookmarkIcon size={15} filled={saved} />
+                <span>{saved ? 'Saved' : 'Watch Later'}</span>
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -285,6 +341,11 @@ export default function TitleDetail({
                     onWatch({
                       title: info.title,
                       logoUrl: info.logoUrl || null,
+                      posterUrl: info.posterUrl || null,
+                      backdropUrl: info.backdropUrl || null,
+                      year: info.year || '',
+                      rating: info.rating ?? null,
+                      overview: info.overview || '',
                       mediaType: 'tv',
                       tmdbId: String(info.id),
                       season: seasonNum,
@@ -327,6 +388,16 @@ export default function TitleDetail({
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {recommendations.length > 0 && (
+        <section className="pv-recommendations-section" aria-label="More Like This">
+          <MediaShelf
+            title="More Like This"
+            items={recommendations}
+            onSelectTitle={(rec) => onSelectTitle?.(rec)}
+          />
         </section>
       )}
     </main>
