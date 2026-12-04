@@ -1996,10 +1996,22 @@ select:focus-visible {
   touch-action: none;
 }
 
-.pv-player-overlay.mobile-player .pv-hud-logo-row,
 .pv-player-overlay.mobile-player .pv-mobile-hide-ctrl,
 .pv-player-overlay.mobile-player .pv-episodes-ctrl-btn {
   display: none;
+}
+
+.pv-player-overlay.mobile-player .pv-hud-logo-row {
+  margin-bottom: 2px;
+}
+
+.pv-player-overlay.mobile-player .pv-player-logo-bl {
+  width: clamp(105px, 24vh, 175px);
+  max-height: 44px;
+}
+
+.pv-player-overlay.mobile-player .pv-player-title-bl {
+  font-size: 18px;
 }
 
 .pv-player-overlay.mobile-player .pv-player-topbar {

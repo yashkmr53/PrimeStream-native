@@ -952,10 +952,11 @@ export default function StreamPlayer({
             <ArrowLeftIcon size={15} />
             <span>Back</span>
           </button>
-          <div className="pv-player-identity">
-            {viewportInfo.isMobile && <div className="pv-player-title">{title}</div>}
-            {subtitle && <div className="pv-player-subtitle">{subtitle}</div>}
-          </div>
+          {subtitle && (
+            <div className="pv-player-identity">
+              <div className="pv-player-subtitle">{subtitle}</div>
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
