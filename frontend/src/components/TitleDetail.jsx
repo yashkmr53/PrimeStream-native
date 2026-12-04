@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { fetchTmdbDetails, fetchTmdbSeason } from '../api';
+import {
+  fetchTmdbDetails,
+  fetchTmdbSeason,
+  getCachedTmdbDetails,
+  getCachedTmdbSeason,
+} from '../api';
 import CleanTrailer from './CleanTrailer';
 import { ArrowLeftIcon, PlayIcon, StarIcon, VolumeOffIcon, VolumeOnIcon } from './Icons';
 
@@ -12,10 +17,19 @@ export default function TitleDetail({
   onBack,
   onWatch,
 }) {
-  const [details, setDetails] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [seasonNum, setSeasonNum] = useState(1);
-  const [episodes, setEpisodes] = useState([]);
+  const normalizedId = String(item.id);
+  const initialCached =
+    (Array.isArray(item.cast) ? item : null) ||
+    getCachedTmdbDetails(normalizedId, item.mediaType);
+
+  const [details, setDetails] = useState(initialCached);
+  const [loading, setLoading] = useState(!initialCached);
+  const [seasonNum, setSeasonNum] = useState(initialCached?.seasons?.[0]?.seasonNumber || 1);
+  const [episodes, setEpisodes] = useState(() => {
+    if (initialCached?.mediaType !== 'tv') return [];
+    const s = initialCached?.seasons?.[0]?.seasonNumber || 1;
+    return getCachedTmdbSeason(normalizedId, s)?.episodes || [];
+  });
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
   const [backdropBroken, setBackdropBroken] = useState(false);
   const [logoBroken, setLogoBroken] = useState(false);
@@ -24,6 +38,20 @@ export default function TitleDetail({
   const [brokenCastIds, setBrokenCastIds] = useState(() => new Set());
 
   useEffect(() => {
+    const cached = getCachedTmdbDetails(normalizedId, item.mediaType);
+    if (cached) {
+      setDetails(cached);
+      setLoading(false);
+      if (cached.mediaType === 'tv' && cached.seasons?.length) {
+        setSeasonNum((prev) =>
+          cached.seasons.some((s) => s.seasonNumber === prev)
+            ? prev
+            : cached.seasons[0].seasonNumber || 1
+        );
+      }
+      return undefined;
+    }
+
     let cancelled = false;
     setLoading(true);
     setDetails(null);
@@ -33,7 +61,7 @@ export default function TitleDetail({
     setTrailerMuted(true);
     setTrailerReady(false);
 
-    fetchTmdbDetails(String(item.id), item.mediaType)
+    fetchTmdbDetails(normalizedId, item.mediaType)
       .then((data) => {
         if (cancelled) return;
         setDetails(data);
@@ -49,10 +77,17 @@ export default function TitleDetail({
     return () => {
       cancelled = true;
     };
-  }, [item.id, item.mediaType]);
+  }, [normalizedId, item.mediaType]);
 
   useEffect(() => {
     if (!details || details.mediaType !== 'tv') return undefined;
+    const cachedSeason = getCachedTmdbSeason(String(details.id), seasonNum);
+    if (cachedSeason) {
+      setEpisodes(cachedSeason.episodes || []);
+      setLoadingEpisodes(false);
+      return undefined;
+    }
+
     let cancelled = false;
     setLoadingEpisodes(true);
     fetchTmdbSeason(String(details.id), seasonNum)
@@ -69,7 +104,7 @@ export default function TitleDetail({
     return () => {
       cancelled = true;
     };
-  }, [details, seasonNum]);
+  }, [details?.id, details?.mediaType, seasonNum]);
 
   const info = details || item;
   const backdrop = info.backdropUrl || info.posterUrl;

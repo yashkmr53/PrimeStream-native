@@ -163,8 +163,10 @@ export default function App() {
   const playbackSessionRef = useRef(0);
   const providersRef = useRef([]);
   const selectedProviderRef = useRef('auto');
+  const selectedTitleRef = useRef(null);
   providersRef.current = providers;
   selectedProviderRef.current = selectedProvider;
+  selectedTitleRef.current = selectedTitle;
 
   const buildProviderQueue = useCallback((mediaType) => {
     const sel = selectedProviderRef.current;
@@ -335,10 +337,29 @@ export default function App() {
     }
 
     if (url.type && url.id) {
-      setSelectedTitle({ id: url.id, mediaType: url.type, title: '' });
+      if (!url.watch) {
+        playbackSessionRef.current += 1;
+        setPlayerTarget(null);
+        setStreams([]);
+        setLoadingStreams(false);
+      }
+
+      const existing = selectedTitleRef.current;
+      const hasLoadedSame =
+        existing &&
+        String(existing.id) === String(url.id) &&
+        existing.mediaType === url.type &&
+        Boolean(existing.title);
+
+      if (!hasLoadedSame) {
+        setSelectedTitle({ id: url.id, mediaType: url.type, title: '' });
+      }
+
       try {
         const details = await fetchTmdbDetails(url.id, url.type);
-        setSelectedTitle(details);
+        if (!hasLoadedSame) {
+          setSelectedTitle(details);
+        }
         if (url.watch) {
           startPlayback(
             {
@@ -355,17 +376,16 @@ export default function App() {
             },
             true
           );
-        } else {
-          playbackSessionRef.current += 1;
-          setPlayerTarget(null);
         }
       } catch {
-        // Keep stub or fallback cleanly
+        // Keep existing or stub safely
       }
     } else {
       setSelectedTitle(null);
       playbackSessionRef.current += 1;
       setPlayerTarget(null);
+      setStreams([]);
+      setLoadingStreams(false);
     }
   }, [startPlayback]);
 
@@ -461,13 +481,16 @@ export default function App() {
     setStreams([]);
     setLoadingStreams(false);
     if (selectedTitle) {
-      writeUrlState({
-        q: hasSearched ? submittedQuery : '',
-        type: selectedTitle.mediaType,
-        id: selectedTitle.id,
-      });
+      writeUrlState(
+        {
+          q: hasSearched ? submittedQuery : '',
+          type: selectedTitle.mediaType,
+          id: selectedTitle.id,
+        },
+        true
+      );
     } else if (target) {
-      writeUrlState({ q: hasSearched ? submittedQuery : '' });
+      writeUrlState({ q: hasSearched ? submittedQuery : '' }, true);
     }
   }
 

@@ -20,14 +20,33 @@ export function searchTmdb(query, apiKey = '') {
   return requestJson(`/api/tmdb/search/?${params.toString()}`);
 }
 
-export function fetchTmdbDetails(id, type = 'movie', apiKey = '') {
-  const params = new URLSearchParams({ id, type, apiKey });
-  return requestJson(`/api/tmdb/details/?${params.toString()}`);
+const detailsCache = new Map();
+const seasonCache = new Map();
+
+export function getCachedTmdbDetails(id, type = 'movie', apiKey = '') {
+  return detailsCache.get(`${type}:${id}:${apiKey}`) || null;
 }
 
-export function fetchTmdbSeason(id, season = 1, apiKey = '') {
+export async function fetchTmdbDetails(id, type = 'movie', apiKey = '') {
+  const key = `${type}:${id}:${apiKey}`;
+  if (detailsCache.has(key)) return detailsCache.get(key);
+  const params = new URLSearchParams({ id, type, apiKey });
+  const data = await requestJson(`/api/tmdb/details/?${params.toString()}`);
+  detailsCache.set(key, data);
+  return data;
+}
+
+export function getCachedTmdbSeason(id, season = 1, apiKey = '') {
+  return seasonCache.get(`${id}:${season}:${apiKey}`) || null;
+}
+
+export async function fetchTmdbSeason(id, season = 1, apiKey = '') {
+  const key = `${id}:${season}:${apiKey}`;
+  if (seasonCache.has(key)) return seasonCache.get(key);
   const params = new URLSearchParams({ id, season: String(season), apiKey });
-  return requestJson(`/api/tmdb/season/?${params.toString()}`);
+  const data = await requestJson(`/api/tmdb/season/?${params.toString()}`);
+  seasonCache.set(key, data);
+  return data;
 }
 
 export function runScraperTest(payload) {
