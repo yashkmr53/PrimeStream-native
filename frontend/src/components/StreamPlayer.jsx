@@ -122,6 +122,8 @@ export default function StreamPlayer({
   const [zoomIndex, setZoomIndex] = useState(0); // 0 = 'fill' default
   const [speed, setSpeed] = useState(1);
   const [playing, setPlaying] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const [videoBuffering, setVideoBuffering] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedPct, setBufferedPct] = useState(0);
@@ -221,6 +223,8 @@ export default function StreamPlayer({
     unavailableRef.current = {};
     setUnavailableMap({});
     setPlaybackError('');
+    setVideoReady(false);
+    setVideoBuffering(true);
     setActiveSubKey('off');
     setOpenMenu(null);
     thumbCacheRef.current.clear();
@@ -369,6 +373,8 @@ export default function StreamPlayer({
     setHlsAudioTracks([]);
     setActiveHlsAudio(-1);
     setPlaybackError('');
+    setVideoReady(false);
+    setVideoBuffering(true);
     setCurrentTime(0);
     setDuration(0);
     setBufferedPct(0);
@@ -856,7 +862,20 @@ export default function StreamPlayer({
   const allFlagged =
     streams.length > 0 && streams.every((_, idx) => Boolean(unavailableMap[idx]));
   const isFetchingInitial = loadingStreams && (!activeStream || allFlagged);
+  const showPlayerLoader =
+    !playbackError &&
+    (isFetchingInitial || (Boolean(activeStream) && !allFlagged && (!videoReady || videoBuffering)));
   const currentMeta = enrichedStreams[activeIndex] || null;
+
+  const markVideoPlayable = useCallback(
+    (videoEl) => {
+      const dur = videoEl?.duration;
+      if (Number.isFinite(dur) && dur > 0 && dur < MIN_DURATION_SEC) return;
+      setVideoReady(true);
+      setVideoBuffering(false);
+    },
+    []
+  );
 
   return (
     <div
@@ -880,18 +899,16 @@ export default function StreamPlayer({
         }
       }}
     >
-      <div className={`pv-player-topbar ${hudVisible || isFetchingInitial ? 'visible' : 'auto-hide'}`}>
+      <div className={`pv-player-topbar ${hudVisible || showPlayerLoader ? 'visible' : 'auto-hide'}`}>
         <div className="pv-player-left">
           <button type="button" className="pv-glass-btn" onClick={onClose}>
             <ArrowLeftIcon size={15} />
             <span>Back</span>
           </button>
-          {!isFetchingInitial && (
-            <div className="pv-player-identity">
-              {viewportInfo.isMobile && <div className="pv-player-title">{title}</div>}
-              {subtitle && <div className="pv-player-subtitle">{subtitle}</div>}
-            </div>
-          )}
+          <div className="pv-player-identity">
+            {viewportInfo.isMobile && <div className="pv-player-title">{title}</div>}
+            {subtitle && <div className="pv-player-subtitle">{subtitle}</div>}
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -926,7 +943,19 @@ export default function StreamPlayer({
           className={`pv-video pv-zoom-${zoomMode.id}`}
           playsInline
           crossOrigin="anonymous"
+          onLoadStart={() => {
+            setVideoReady(false);
+            setVideoBuffering(true);
+          }}
           onPlay={() => setPlaying(true)}
+          onPlaying={(e) => {
+            setPlaying(true);
+            markVideoPlayable(e.currentTarget);
+          }}
+          onLoadedData={(e) => markVideoPlayable(e.currentTarget)}
+          onCanPlay={(e) => markVideoPlayable(e.currentTarget)}
+          onWaiting={() => setVideoBuffering(true)}
+          onStalled={() => setVideoBuffering(true)}
           onPause={() => setPlaying(false)}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
@@ -947,6 +976,8 @@ export default function StreamPlayer({
             const dur = e.currentTarget.duration;
             setDuration(Number.isFinite(dur) ? dur : 0);
             if (Number.isFinite(dur) && dur > 0 && dur < MIN_DURATION_SEC) {
+              setVideoReady(false);
+              setVideoBuffering(true);
               markUnavailableAndAdvance(activeIndex, '< 5 min');
             }
           }}
@@ -957,6 +988,8 @@ export default function StreamPlayer({
           }}
           onError={() => {
             if (activeStream && !unavailableMap[activeIndex]) {
+              setVideoReady(false);
+              setVideoBuffering(true);
               markUnavailableAndAdvance(activeIndex, 'Playback error');
             }
           }}
@@ -972,7 +1005,7 @@ export default function StreamPlayer({
           ))}
         </video>
 
-        {!isFetchingInitial && activeStream && !allFlagged && (
+        {!showPlayerLoader && activeStream && !allFlagged && (
           <div
             className={`pv-mobile-center-controls ${hudVisible ? 'visible' : 'auto-hide'}`}
             onClick={(e) => e.stopPropagation()}
@@ -1026,27 +1059,15 @@ export default function StreamPlayer({
           </div>
         )}
 
-        {isFetchingInitial && (
-          <div className="pv-crazy-loader" onClick={(e) => e.stopPropagation()}>
-            <div className="pv-loader-aura" />
-            <div className="pv-orbital-core">
-              <div className="pv-ring pv-ring-1" />
-              <div className="pv-ring pv-ring-2" />
-              <div className="pv-ring pv-ring-3" />
-              <div className="pv-loader-eq">
-                <span />
-                <span />
-                <span />
-                <span />
-                <span />
-              </div>
-            </div>
-            <div className="pv-loader-sub">Loading</div>
+        {showPlayerLoader && (
+          <div className="pv-glass-loader" onClick={(e) => e.stopPropagation()}>
+            <div className="pv-glass-spinner" />
+            <div className="pv-glass-loader-text">Loading</div>
           </div>
         )}
 
         {!loadingStreams && (!activeStream || allFlagged) && (
-          <div className="pv-player-status interactive" onClick={(e) => e.stopPropagation()}>
+          <div className="pv-player-status interactive mac-glass" onClick={(e) => e.stopPropagation()}>
             <div className="pv-error-text">
               {playbackError || streamError || 'Stream unavailable.'}
             </div>
