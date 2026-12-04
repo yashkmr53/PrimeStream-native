@@ -632,6 +632,7 @@ export default function App() {
 
       {playerTarget && (
         <StreamPlayer
+          tmdbId={playerTarget.tmdbId}
           title={playerTarget.title}
           subtitle={playerTarget.subtitle}
           logoUrl={playerTarget.logoUrl}

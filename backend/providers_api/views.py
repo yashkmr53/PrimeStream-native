@@ -18,6 +18,7 @@ from .serializers import (
     TestRunRequestSerializer,
 )
 from .services import (
+    fetch_opensubtitles,
     get_providers,
     get_tmdb_details,
     get_tmdb_home_feed,
@@ -115,6 +116,32 @@ class TmdbSeasonView(APIView):
             return Response({'error': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
 
+class SubtitlesView(APIView):
+    def get(self, request):
+        tmdb_id = (request.query_params.get('tmdbId') or '').strip()
+        media_type = (request.query_params.get('mediaType') or 'movie').strip()
+        imdb_id = (request.query_params.get('imdbId') or '').strip()
+        api_key = request.query_params.get('apiKey', '')
+        season = request.query_params.get('season')
+        episode = request.query_params.get('episode')
+
+        if not tmdb_id and not imdb_id:
+            return Response({'error': 'tmdbId or imdbId is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            data = fetch_opensubtitles(
+                tmdb_id=tmdb_id,
+                media_type=media_type,
+                season=int(season) if season else None,
+                episode=int(episode) if episode else None,
+                imdb_id=imdb_id,
+                api_key=api_key,
+            )
+            return Response(data)
+        except Exception as exc:
+            return Response({'imdbId': imdb_id, 'subtitles': [], 'error': str(exc)}, status=status.HTTP_200_OK)
+
+
 class RunTestView(APIView):
     def post(self, request):
         serializer = TestRunRequestSerializer(data=request.data)
@@ -210,7 +237,12 @@ class ProxyStreamView(APIView):
         content_type = upstream.headers.get('Content-Type', 'application/octet-stream')
         final_url = upstream.url or target_url
         if request.query_params.get('vtt') == '1':
-            raw_text = upstream.content.decode('utf-8', errors='replace').lstrip('\ufeff')
+            raw_text = (
+                upstream.content.decode('utf-8', errors='replace')
+                .lstrip('\ufeff')
+                .replace('\r\n', '\n')
+                .replace('\r', '\n')
+            )
             upstream.close()
             if not raw_text.lstrip().startswith('WEBVTT'):
                 converted = re.sub(r'(\d{2}:\d{2}:\d{2}),(\d{3})', r'\1.\2', raw_text)

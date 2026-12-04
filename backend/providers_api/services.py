@@ -17,6 +17,55 @@ TMDB_BASE_URL = 'https://api.themoviedb.org/3'
 _PROVIDERS_CACHE = None
 _HOME_FEED_CACHE = {}
 _HOME_FEED_TTL_SEC = 600
+_IMDB_ID_CACHE = {}
+_SUBTITLES_CACHE = {}
+_SUBTITLES_TTL_SEC = 1800
+
+_LANG_NAME_MAP = {
+    'eng': 'English',
+    'en': 'English',
+    'hin': 'Hindi',
+    'hi': 'Hindi',
+    'spa': 'Spanish',
+    'es': 'Spanish',
+    'fre': 'French',
+    'fra': 'French',
+    'fr': 'French',
+    'ger': 'German',
+    'deu': 'German',
+    'de': 'German',
+    'ita': 'Italian',
+    'it': 'Italian',
+    'por': 'Portuguese',
+    'pob': 'Portuguese (BR)',
+    'pt': 'Portuguese',
+    'jpn': 'Japanese',
+    'ja': 'Japanese',
+    'kor': 'Korean',
+    'ko': 'Korean',
+    'ara': 'Arabic',
+    'ar': 'Arabic',
+    'rus': 'Russian',
+    'ru': 'Russian',
+    'ben': 'Bengali',
+    'bn': 'Bengali',
+    'tam': 'Tamil',
+    'ta': 'Tamil',
+    'tel': 'Telugu',
+    'te': 'Telugu',
+    'chi': 'Chinese',
+    'zho': 'Chinese',
+    'zh': 'Chinese',
+    'tur': 'Turkish',
+    'tr': 'Turkish',
+    'ind': 'Indonesian',
+    'id': 'Indonesian',
+    'dut': 'Dutch',
+    'nld': 'Dutch',
+    'nl': 'Dutch',
+    'pol': 'Polish',
+    'pl': 'Polish',
+}
 
 
 def _get_tmdb_key(api_key: str = '') -> str:
@@ -478,6 +527,98 @@ def probe_and_rank_results(results: list, max_probes: int = 12, deadline_sec: fl
 
     ranked.sort(key=lambda s: s.get('rankScore', 0), reverse=True)
     return ranked
+
+
+def get_tmdb_imdb_id(tmdb_id: str, media_type: str = 'movie', api_key: str = '') -> str:
+    kind = 'tv' if media_type == 'tv' else 'movie'
+    cache_key = f'{kind}:{tmdb_id}'
+    if cache_key in _IMDB_ID_CACHE:
+        return _IMDB_ID_CACHE[cache_key]
+
+    key = _get_tmdb_key(api_key)
+    resp = requests.get(
+        f'{TMDB_BASE_URL}/{kind}/{tmdb_id}/external_ids',
+        params={'api_key': key},
+        timeout=10,
+    )
+    resp.raise_for_status()
+    imdb_id = (resp.json().get('imdb_id') or '').strip()
+    if imdb_id:
+        _IMDB_ID_CACHE[cache_key] = imdb_id
+    return imdb_id
+
+
+def fetch_opensubtitles(
+    tmdb_id: str,
+    media_type: str = 'movie',
+    season: int | None = None,
+    episode: int | None = None,
+    imdb_id: str = '',
+    api_key: str = '',
+) -> dict:
+    resolved_imdb = (imdb_id or '').strip() or get_tmdb_imdb_id(tmdb_id, media_type, api_key)
+    if not resolved_imdb:
+        return {'imdbId': '', 'subtitles': []}
+
+    stremio_type = 'series' if media_type == 'tv' else 'movie'
+    if stremio_type == 'series':
+        s_num = int(season or 1)
+        e_num = int(episode or 1)
+        video_id = f'{resolved_imdb}:{s_num}:{e_num}'
+    else:
+        video_id = resolved_imdb
+
+    cache_key = f'{stremio_type}:{video_id}'
+    now = time.monotonic()
+    cached = _SUBTITLES_CACHE.get(cache_key)
+    if cached and (now - cached['ts'] < _SUBTITLES_TTL_SEC):
+        return cached['data']
+
+    resp = requests.get(
+        f'https://opensubtitles-v3.strem.io/subtitles/{stremio_type}/{video_id}.json',
+        headers={'User-Agent': 'PrimeStream/1.0'},
+        timeout=10,
+    )
+    resp.raise_for_status()
+    raw_subs = resp.json().get('subtitles') or []
+
+    priority_langs = ['eng', 'en', 'hin', 'hi', 'spa', 'es', 'fre', 'fra', 'fr', 'por', 'pob', 'ger', 'deu', 'ara', 'jpn', 'kor']
+    priority_rank = {code: idx for idx, code in enumerate(priority_langs)}
+
+    per_lang_counts = {}
+    selected = []
+    ordered_raw = sorted(
+        raw_subs,
+        key=lambda item: priority_rank.get(str(item.get('lang') or '').lower(), 999),
+    )
+
+    for item in ordered_raw:
+        url = (item.get('url') or '').strip()
+        if not is_http_url(url):
+            continue
+        lang_code = str(item.get('lang') or 'und').lower()
+        count = per_lang_counts.get(lang_code, 0)
+        if count >= 2:
+            continue
+        per_lang_counts[lang_code] = count + 1
+
+        lang_name = _LANG_NAME_MAP.get(lang_code, lang_code.upper())
+        label = lang_name if count == 0 else f'{lang_name} ({count + 1})'
+        selected.append({
+            'id': str(item.get('id') or f'{lang_code}-{count}'),
+            'lang': lang_code,
+            'languageName': lang_name,
+            'label': label,
+            'url': url,
+            'releaseName': item.get('movieReleaseName') or item.get('subtitleFileName') or '',
+            'source': 'OpenSubtitles',
+        })
+        if len(selected) >= 30:
+            break
+
+    result = {'imdbId': resolved_imdb, 'subtitles': selected}
+    _SUBTITLES_CACHE[cache_key] = {'ts': now, 'data': result}
+    return result
 
 
 def rewrite_m3u8(playlist_text: str, base_url: str, encoded_headers: str) -> str:

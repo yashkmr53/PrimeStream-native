@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
+import { fetchOpenSubtitles } from '../api';
 import {
   ArrowLeftIcon,
   CaptionsIcon,
@@ -95,6 +96,7 @@ function srtToVtt(text) {
 }
 
 export default function StreamPlayer({
+  tmdbId,
   title,
   subtitle,
   logoUrl,
@@ -168,6 +170,8 @@ export default function StreamPlayer({
   const [openMenu, setOpenMenu] = useState(null);
   const [activeSubKey, setActiveSubKey] = useState('off');
   const [customSubTrack, setCustomSubTrack] = useState(null);
+  const [openSubtitles, setOpenSubtitles] = useState([]);
+  const [loadingOpenSubs, setLoadingOpenSubs] = useState(false);
 
   const [hlsLevels, setHlsLevels] = useState([]);
   const [activeHlsLevel, setActiveHlsLevel] = useState(-1);
@@ -281,11 +285,48 @@ export default function StreamPlayer({
       });
   }, [activeStream]);
 
+  useEffect(() => {
+    if (!tmdbId) {
+      setOpenSubtitles([]);
+      return undefined;
+    }
+    let cancelled = false;
+    setLoadingOpenSubs(true);
+    fetchOpenSubtitles({ tmdbId, mediaType, season, episode })
+      .then((data) => {
+        if (!cancelled) {
+          setOpenSubtitles(Array.isArray(data.subtitles) ? data.subtitles : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOpenSubtitles([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingOpenSubs(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [tmdbId, mediaType, season, episode]);
+
+  const openSubTracks = useMemo(() => {
+    return openSubtitles.map((s, idx) => {
+      const params = new URLSearchParams({ url: s.url, vtt: '1' });
+      return {
+        key: `os-${s.id || idx}`,
+        label: s.label || s.languageName || `OpenSubtitles ${idx + 1}`,
+        source: 'OpenSubtitles',
+        src: `/api/proxy/?${params.toString()}`,
+      };
+    });
+  }, [openSubtitles]);
+
   const allSubTracks = useMemo(() => {
-    const list = [...streamTracks];
+    const list = [...streamTracks, ...openSubTracks];
     if (customSubTrack) list.push(customSubTrack);
     return list;
-  }, [streamTracks, customSubTrack]);
+  }, [streamTracks, openSubTracks, customSubTrack]);
 
   useEffect(() => {
     return () => {
@@ -1275,7 +1316,7 @@ export default function StreamPlayer({
 
       {!isFetchingInitial && openMenu === 'subtitles' && (
         <div className="pv-sub-popover mac-glass" onClick={(e) => e.stopPropagation()}>
-          <div className="pv-sub-title">Subtitles</div>
+          <div className="pv-sub-title">Subtitles (OpenSubtitles)</div>
           <button
             type="button"
             className={`pv-sub-item ${activeSubKey === 'off' ? 'active' : ''}`}
@@ -1286,6 +1327,11 @@ export default function StreamPlayer({
           >
             Off
           </button>
+          {loadingOpenSubs && !allSubTracks.length && (
+            <div className="pv-player-subtitle" style={{ padding: '4px 10px' }}>
+              Fetching OpenSubtitles...
+            </div>
+          )}
           {allSubTracks.map((t) => (
             <button
               key={t.key}
@@ -1507,7 +1553,7 @@ export default function StreamPlayer({
 
               <button
                 type="button"
-                className={`pv-ctrl-btn pv-mobile-hide-ctrl ${openMenu === 'language' ? 'active' : ''}`}
+                className={`pv-ctrl-btn ${openMenu === 'language' ? 'active' : ''}`}
                 onClick={() => setOpenMenu((prev) => (prev === 'language' ? null : 'language'))}
                 aria-label="Audio language"
                 title="Language"
@@ -1565,7 +1611,7 @@ export default function StreamPlayer({
 
               <button
                 type="button"
-                className={`pv-ctrl-btn pv-mobile-hide-ctrl ${openMenu === 'sources' ? 'active' : ''}`}
+                className={`pv-ctrl-btn ${openMenu === 'sources' ? 'active' : ''}`}
                 onClick={() => setOpenMenu((prev) => (prev === 'sources' ? null : 'sources'))}
                 aria-label="Change stream"
                 title="Change stream"
