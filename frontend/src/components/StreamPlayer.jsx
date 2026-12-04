@@ -85,6 +85,23 @@ function qualityRank(label) {
   return 0;
 }
 
+function estimateConnectionBps() {
+  const conn =
+    typeof navigator !== 'undefined'
+      ? navigator.connection || navigator.mozConnection || navigator.webkitConnection
+      : null;
+  if (!conn) return 3500000;
+  if (conn.saveData) return 1200000;
+  const eff = String(conn.effectiveType || '').toLowerCase();
+  const downlinkMbps = Number(conn.downlink) || 0;
+  if (eff === '2g' || eff === 'slow-2g') return 450000;
+  if (eff === '3g') return 1600000;
+  if (downlinkMbps > 0) {
+    return Math.min(18000000, Math.max(500000, Math.round(downlinkMbps * 850000)));
+  }
+  return 3500000;
+}
+
 function detectStreamLanguage(stream) {
   const explicit = stream.language || stream.lang || stream.audio;
   const haystack = `${explicit || ''} ${stream.name || ''} ${stream.title || ''}`;
@@ -344,6 +361,12 @@ export default function StreamPlayer({
 
   const [hlsLevels, setHlsLevels] = useState([]);
   const [activeHlsLevel, setActiveHlsLevel] = useState(-1);
+  const [resolutionMode, setResolutionMode] = useState('auto'); // 'auto' | locked quality label
+  const [autoCurrentQuality, setAutoCurrentQuality] = useState('');
+  const resolutionModeRef = useRef('auto');
+  resolutionModeRef.current = resolutionMode;
+  const seamlessSeekRef = useRef(0);
+  const stallWindowRef = useRef({ count: 0, firstAt: 0 });
   const [hlsAudioTracks, setHlsAudioTracks] = useState([]);
   const [activeHlsAudio, setActiveHlsAudio] = useState(-1);
 
@@ -411,11 +434,15 @@ export default function StreamPlayer({
   useEffect(() => {
     resumeAppliedRef.current = false;
     lastProgressFlushRef.current = 0;
+    seamlessSeekRef.current = 0;
+    stallWindowRef.current = { count: 0, firstAt: 0 };
     unavailableRef.current = {};
     setUnavailableMap({});
     setPlaybackError('');
     setVideoReady(false);
     setVideoBuffering(true);
+    setResolutionMode('auto');
+    setAutoCurrentQuality('');
     setActiveSubKey('off');
     setLiveTranslateLang('original');
     setSubSearchQuery('');
@@ -437,6 +464,23 @@ export default function StreamPlayer({
       })),
     [streams]
   );
+  const enrichedStreamsRef = useRef(enrichedStreams);
+  enrichedStreamsRef.current = enrichedStreams;
+
+  const findLowerBandwidthStream = useCallback((list, currentIdx) => {
+    const cur = list[currentIdx];
+    const curRank = qualityRank(cur?.qualityLabel || '');
+    const isMatch = (s) =>
+      s.idx !== currentIdx &&
+      !unavailableRef.current[s.idx] &&
+      (/\.m3u8(\?|$)/i.test(s.url || '') ||
+        (qualityRank(s.qualityLabel) > 0 && qualityRank(s.qualityLabel) < curRank));
+    return (
+      list.find((s) => s.languageLabel === cur?.languageLabel && isMatch(s)) ||
+      list.find(isMatch) ||
+      null
+    );
+  }, []);
 
   const availableResolutions = useMemo(() => {
     const unique = new Set(
@@ -465,20 +509,29 @@ export default function StreamPlayer({
       if (label !== 'Auto') unique.add(label);
     }
     const sorted = Array.from(unique).sort((a, b) => qualityRank(b) - qualityRank(a));
-    if (hlsLevels.length > 1 || availableResolutions.includes('Auto')) {
-      sorted.unshift('Auto');
-    }
+    sorted.unshift('Auto');
     return sorted;
-  }, [availableResolutions, hlsLevelMap, hlsLevels.length]);
+  }, [availableResolutions, hlsLevelMap]);
+
+  const liveAutoQuality = useMemo(() => {
+    if (hlsLevels.length > 1) {
+      if (autoCurrentQuality && autoCurrentQuality !== 'Auto') return autoCurrentQuality;
+      if (activeHlsLevel >= 0 && hlsLevels[activeHlsLevel]) {
+        return getHlsLevelQualityLabel(hlsLevels[activeHlsLevel], activeHlsLevel);
+      }
+    }
+    const q = enrichedStreams[activeIndex]?.qualityLabel;
+    return q && q !== 'Auto' ? q : '';
+  }, [hlsLevels, activeHlsLevel, autoCurrentQuality, enrichedStreams, activeIndex]);
+
+  const activeResolutionChoice = resolutionMode === 'auto' ? 'Auto' : resolutionMode;
 
   const activeResolutionLabel = useMemo(() => {
-    if (hlsLevels.length > 1) {
-      if (activeHlsLevel === -1) return 'Auto';
-      const lvl = hlsLevels[activeHlsLevel];
-      if (lvl) return getHlsLevelQualityLabel(lvl, activeHlsLevel);
+    if (resolutionMode === 'auto') {
+      return liveAutoQuality ? `Auto (${liveAutoQuality})` : 'Auto';
     }
-    return enrichedStreams[activeIndex]?.qualityLabel || 'Auto';
-  }, [hlsLevels, activeHlsLevel, enrichedStreams, activeIndex]);
+    return resolutionMode;
+  }, [resolutionMode, liveAutoQuality]);
 
   const availableLanguages = useMemo(() => {
     const unique = new Set(
@@ -805,18 +858,45 @@ export default function StreamPlayer({
         startFragPrefetch: true,
         maxBufferLength: 20,
         maxMaxBufferLength: 45,
-        abrEwmaDefaultEstimate: 5000000,
+        capLevelToPlayerSize: true,
+        startLevel: -1,
+        abrEwmaDefaultEstimate: estimateConnectionBps(),
+        abrBandWidthFactor: 0.9,
+        abrBandWidthUpFactor: 0.7,
       });
       hlsRef.current = hls;
       hls.loadSource(playbackUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
-        setHlsLevels(data.levels || []);
-        setActiveHlsLevel(hls.currentLevel);
+        const levels = data.levels || [];
+        setHlsLevels(levels);
+        const lockedMode = resolutionModeRef.current;
+        if (lockedMode !== 'auto' && levels.length > 1) {
+          const matchIdx = levels.findIndex(
+            (lvl, idx) => getHlsLevelQualityLabel(lvl, idx) === lockedMode
+          );
+          if (matchIdx !== -1) {
+            hls.currentLevel = matchIdx;
+            setActiveHlsLevel(matchIdx);
+          } else {
+            hls.currentLevel = -1;
+            setActiveHlsLevel(-1);
+          }
+        } else {
+          hls.currentLevel = -1;
+          setActiveHlsLevel(-1);
+        }
         setHlsAudioTracks(hls.audioTracks || []);
         setActiveHlsAudio(hls.audioTrack);
         video.playbackRate = speed;
         video.play().catch(() => {});
+      });
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
+        const levels = hls.levels || [];
+        const lvl = levels[data.level];
+        if (lvl) {
+          setAutoCurrentQuality(getHlsLevelQualityLabel(lvl, data.level));
+        }
       });
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
         setHlsAudioTracks(hls.audioTracks || []);
@@ -833,7 +913,36 @@ export default function StreamPlayer({
       video.play().catch(() => {});
     }
 
+    const conn =
+      typeof navigator !== 'undefined'
+        ? navigator.connection || navigator.mozConnection || navigator.webkitConnection
+        : null;
+    function handleNetworkChange() {
+      const nextBps = estimateConnectionBps();
+      if (hlsRef.current?.config) {
+        hlsRef.current.config.abrEwmaDefaultEstimate = nextBps;
+      }
+      if (
+        resolutionModeRef.current === 'auto' &&
+        (!hlsRef.current || (hlsRef.current.levels || []).length <= 1) &&
+        nextBps < 3500000
+      ) {
+        const list = enrichedStreamsRef.current;
+        const curRank = qualityRank(list[activeIndex]?.qualityLabel || '');
+        if (curRank > qualityRank('720p')) {
+          const better = findLowerBandwidthStream(list, activeIndex);
+          if (better) {
+            const pos = video.currentTime || 0;
+            if (pos > 5) seamlessSeekRef.current = pos;
+            onSelectIndex(better.idx);
+          }
+        }
+      }
+    }
+    conn?.addEventListener?.('change', handleNetworkChange);
+
     return () => {
+      conn?.removeEventListener?.('change', handleNetworkChange);
       if (hls) hls.destroy();
       hlsRef.current = null;
       video.pause();
@@ -1004,19 +1113,45 @@ export default function StreamPlayer({
       enrichedStreams.find(
         (s) => !unavailableMap[s.idx] && s.qualityLabel === label && s.languageLabel === currentLang
       ) || enrichedStreams.find((s) => !unavailableMap[s.idx] && s.qualityLabel === label);
-    if (match) {
+    if (match && match.idx !== activeIndex) {
+      const pos = videoRef.current?.currentTime || 0;
+      if (pos > 5) seamlessSeekRef.current = pos;
       onSelectIndex(match.idx);
     }
     setOpenMenu(null);
   }
 
   function handleSelectResolution(label) {
-    if (label === 'Auto' && hlsLevels.length > 1) {
-      if (hlsRef.current) hlsRef.current.currentLevel = -1;
+    if (label === 'Auto') {
+      setResolutionMode('auto');
+      if (hlsRef.current) {
+        if (hlsRef.current.config) {
+          hlsRef.current.config.abrEwmaDefaultEstimate = estimateConnectionBps();
+        }
+        hlsRef.current.currentLevel = -1;
+      }
       setActiveHlsLevel(-1);
+      if (hlsLevels.length <= 1 && enrichedStreams.length > 1) {
+        const bps = estimateConnectionBps();
+        const bestAuto =
+          bps < 3500000
+            ? enrichedStreams.find(
+                (s) =>
+                  !unavailableMap[s.idx] &&
+                  (/\.m3u8(\?|$)/i.test(s.url || '') || qualityRank(s.qualityLabel) <= qualityRank('720p'))
+              )
+            : enrichedStreams.find((s) => !unavailableMap[s.idx]);
+        if (bestAuto && bestAuto.idx !== activeIndex) {
+          const pos = videoRef.current?.currentTime || 0;
+          if (pos > 5) seamlessSeekRef.current = pos;
+          onSelectIndex(bestAuto.idx);
+        }
+      }
       setOpenMenu(null);
       return;
     }
+
+    setResolutionMode(label);
     const hlsMatch = hlsLevels.length > 1 ? hlsLevelMap.get(label) : null;
     if (hlsMatch) {
       if (hlsRef.current) hlsRef.current.currentLevel = hlsMatch.hlsIndex;
@@ -1503,11 +1638,41 @@ export default function StreamPlayer({
     (videoEl) => {
       const dur = videoEl?.duration;
       if (Number.isFinite(dur) && dur > 0 && dur < MIN_DURATION_SEC) return;
+      stallWindowRef.current = { count: 0, firstAt: 0 };
       setVideoReady(true);
       setVideoBuffering(false);
     },
     []
   );
+
+  const handleDynamicStall = useCallback(() => {
+    setVideoBuffering(true);
+    if (
+      resolutionModeRef.current !== 'auto' ||
+      !videoReady ||
+      hlsLevels.length > 1 ||
+      enrichedStreams.length <= 1
+    ) {
+      return;
+    }
+    const now = Date.now();
+    const w = stallWindowRef.current;
+    if (!w.firstAt || now - w.firstAt > 14000) {
+      stallWindowRef.current = { count: 1, firstAt: now };
+      return;
+    }
+    w.count += 1;
+    if (w.count < 2) return;
+
+    const lower = findLowerBandwidthStream(enrichedStreams, activeIndex);
+
+    if (lower) {
+      const pos = videoRef.current?.currentTime || 0;
+      if (pos > 5) seamlessSeekRef.current = pos;
+      stallWindowRef.current = { count: 0, firstAt: 0 };
+      onSelectIndex(lower.idx);
+    }
+  }, [videoReady, hlsLevels.length, enrichedStreams, activeIndex, onSelectIndex, findLowerBandwidthStream]);
 
   const useForceLandscape = !pipMode && forceLandscape;
   const stageClass = [
@@ -1614,8 +1779,8 @@ export default function StreamPlayer({
           }}
           onLoadedData={(e) => markVideoPlayable(e.currentTarget)}
           onCanPlay={(e) => markVideoPlayable(e.currentTarget)}
-          onWaiting={() => setVideoBuffering(true)}
-          onStalled={() => setVideoBuffering(true)}
+          onWaiting={handleDynamicStall}
+          onStalled={handleDynamicStall}
           onPause={() => {
             setPlaying(false);
             flushProgress(true);
@@ -1644,6 +1809,14 @@ export default function StreamPlayer({
               setVideoReady(false);
               setVideoBuffering(true);
               markUnavailableAndAdvance(activeIndex, '< 5 min');
+              return;
+            }
+            if (seamlessSeekRef.current > 1 && (!Number.isFinite(dur) || dur <= 0 || seamlessSeekRef.current < dur - 5)) {
+              const targetSeek = seamlessSeekRef.current;
+              seamlessSeekRef.current = 0;
+              v.currentTime = targetSeek;
+              setCurrentTime(targetSeek);
+              resumeAppliedRef.current = true;
               return;
             }
             if (
@@ -1951,10 +2124,13 @@ export default function StreamPlayer({
             <button
               key={qLabel}
               type="button"
-              className={`pv-sub-item ${activeResolutionLabel === qLabel ? 'active' : ''}`}
+              className={`pv-sub-item pv-sub-row ${activeResolutionChoice === qLabel ? 'active' : ''}`}
               onClick={() => handleSelectResolution(qLabel)}
             >
-              {qLabel}
+              <span>{qLabel}</span>
+              {qLabel === 'Auto' && liveAutoQuality && (
+                <span className="pv-sub-badge">{liveAutoQuality}</span>
+              )}
             </button>
           ))}
         </div>

@@ -84,22 +84,56 @@ function updateProviderPerf(results) {
   }
 }
 
+function getClientConnectionProfile() {
+  const conn =
+    typeof navigator !== 'undefined'
+      ? navigator.connection || navigator.mozConnection || navigator.webkitConnection
+      : null;
+  if (!conn) return { tier: 'fast', downlinkMbps: 10 };
+  const eff = String(conn.effectiveType || '').toLowerCase();
+  const downlink = Number(conn.downlink) || 0;
+  if (conn.saveData || eff === '2g' || eff === 'slow-2g' || eff === '3g' || (downlink > 0 && downlink < 4)) {
+    return { tier: 'slow', downlinkMbps: downlink || 1.5 };
+  }
+  if (downlink > 0 && downlink < 10) {
+    return { tier: 'moderate', downlinkMbps: downlink };
+  }
+  return { tier: 'fast', downlinkMbps: downlink || 10 };
+}
+
 function scoreStreamForBrowser(stream) {
-  if (typeof stream.rankScore === 'number') return stream.rankScore;
   const url = (stream.url || '').toLowerCase();
   const quality = String(stream.quality || '').toLowerCase();
-  let score = 0;
-  if (stream.probeOk === true) {
-    score += 20000 + Math.max(0, 6000 - Math.min(6000, Number(stream.latencyMs) || 3000));
-  } else if (stream.probeOk === false) {
-    score -= 10000;
+  const isHls = /\.m3u8(\?|$)/.test(url);
+  const { tier } = getClientConnectionProfile();
+
+  let score = typeof stream.rankScore === 'number' ? stream.rankScore : 0;
+  if (typeof stream.rankScore !== 'number') {
+    if (stream.probeOk === true) {
+      score += 20000 + Math.max(0, 6000 - Math.min(6000, Number(stream.latencyMs) || 3000));
+    } else if (stream.probeOk === false) {
+      score -= 10000;
+    }
+    if (isHls) score += 320;
+    else if (/\.mp4(\?|$)/.test(url)) score += 300;
+    else if (/\.mkv(\?|$)/.test(url)) score -= 400;
   }
-  if (/\.m3u8(\?|$)/.test(url)) score += 320;
-  else if (/\.mp4(\?|$)/.test(url)) score += 300;
-  else if (/\.mkv(\?|$)/.test(url)) score -= 400;
-  if (quality.includes('1080')) score += 80;
-  else if (quality.includes('2160') || quality.includes('4k')) score += 65;
-  else if (quality.includes('720')) score += 55;
+
+  if (tier === 'slow') {
+    if (isHls) score += 450;
+    if (quality.includes('720') || quality.includes('480')) score += 240;
+    else if (quality.includes('1080')) score += 110;
+    else if (!isHls && (quality.includes('2160') || quality.includes('4k'))) score -= 500;
+  } else if (tier === 'moderate') {
+    if (isHls) score += 260;
+    if (quality.includes('1080') || quality.includes('720')) score += 140;
+    else if (!isHls && (quality.includes('2160') || quality.includes('4k'))) score -= 160;
+  } else {
+    if (isHls) score += 120;
+    if (quality.includes('1080')) score += 80;
+    else if (quality.includes('2160') || quality.includes('4k')) score += 65;
+    else if (quality.includes('720')) score += 55;
+  }
   return score;
 }
 
