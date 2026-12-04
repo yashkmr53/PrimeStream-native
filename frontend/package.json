@@ -8,7 +8,8 @@
     "build": "vite build",
     "build:native": "vite build --mode native",
     "build:ota": "vite build --mode native --outDir dist-native",
-    "preview": "vite preview --host 127.0.0.1 --port 4173"
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "tauri": "tauri"
   },
   "dependencies": {
     "@capacitor/android": "^9.0.0",
