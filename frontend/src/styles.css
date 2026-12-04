@@ -1564,7 +1564,8 @@ select:focus-visible {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: #cbd5e1;
-  min-width: 44px;
+  min-width: 48px;
+  text-align: center;
 }
 
 .pv-modern-seek {
@@ -2034,7 +2035,7 @@ select:focus-visible {
 
 .pv-player-overlay.mobile-player .pv-mobile-center-controls {
   position: absolute;
-  top: 50%;
+  top: 41%;
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 6;
