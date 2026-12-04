@@ -23,6 +23,13 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
     );
   };
 
+  const disableCaptions = () => {
+    sendCommand('unloadModule', ['captions']);
+    sendCommand('unloadModule', ['cc']);
+    sendCommand('setOption', ['captions', 'track', {}]);
+    sendCommand('setOption', ['cc', 'track', {}]);
+  };
+
   useEffect(() => {
     sendCommand(muted ? 'mute' : 'unMute');
   }, [muted]);
@@ -63,6 +70,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
         'https://www.youtube.com'
       );
       if (mutedRef.current) sendCommand('mute');
+      disableCaptions();
       if (!isPlayingRef.current) {
         sendCommand('playVideo');
       }
@@ -84,6 +92,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
         loopingRef.current = false;
         sendCommand('seekTo', [0, true]);
         if (mutedRef.current) sendCommand('mute');
+        disableCaptions();
         sendCommand('playVideo');
       }, 2200);
     }
@@ -162,6 +171,10 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
         return;
       }
 
+      if (msg?.event === 'onReady' || msg?.event === 'onApiChange' || playerState === 1 || playerState === 5) {
+        disableCaptions();
+      }
+
       if (msg?.event === 'onReady' || playerState === -1 || playerState === 2 || playerState === 5) {
         if (mutedRef.current) sendCommand('mute');
         if (!isPlayingRef.current) sendCommand('playVideo');
@@ -219,6 +232,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
           'https://www.youtube.com'
         );
         sendCommand(mutedRef.current ? 'mute' : 'unMute');
+        disableCaptions();
       }}
     />
   );
