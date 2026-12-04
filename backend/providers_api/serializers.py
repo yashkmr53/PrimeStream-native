@@ -29,6 +29,16 @@ class ProbeRequestSerializer(serializers.Serializer):
     )
 
 
+class TranslateRequestSerializer(serializers.Serializer):
+    texts = serializers.ListField(
+        child=serializers.CharField(allow_blank=True, max_length=600),
+        min_length=1,
+        max_length=25,
+    )
+    sourceLang = serializers.CharField(required=False, default='en', max_length=16)
+    targetLang = serializers.CharField(max_length=16)
+
+
 class TestRunHistorySerializer(serializers.ModelSerializer):
     class Meta:
         model = TestRun

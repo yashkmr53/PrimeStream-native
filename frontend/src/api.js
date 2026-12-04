@@ -60,12 +60,20 @@ export function runScraperTest(payload) {
 
 export async function fetchOpenSubtitles({ tmdbId, mediaType = 'movie', season, episode }) {
   if (!tmdbId) return { subtitles: [] };
-  const key = `${mediaType}:${tmdbId}:${season || ''}:${episode || ''}`;
+  const key = `v2:${mediaType}:${tmdbId}:${season || ''}:${episode || ''}`;
   if (subtitlesCache.has(key)) return subtitlesCache.get(key);
-  const params = new URLSearchParams({ tmdbId: String(tmdbId), mediaType });
+  const params = new URLSearchParams({ tmdbId: String(tmdbId), mediaType, v: '2' });
   if (mediaType === 'tv' && season) params.set('season', String(season));
   if (mediaType === 'tv' && episode) params.set('episode', String(episode));
   const data = await requestJson(`/api/subtitles/?${params.toString()}`);
   subtitlesCache.set(key, data);
   return data;
+}
+
+export function translateTexts({ texts, sourceLang = 'en', targetLang }) {
+  return requestJson('/api/translate/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ texts, sourceLang, targetLang }),
+  });
 }

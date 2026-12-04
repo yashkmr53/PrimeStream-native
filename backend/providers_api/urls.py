@@ -12,6 +12,7 @@ from .views import (
     TmdbHomeView,
     TmdbSearchView,
     TmdbSeasonView,
+    TranslateView,
 )
 
 urlpatterns = [
@@ -22,6 +23,7 @@ urlpatterns = [
     path('tmdb/details/', TmdbDetailsView.as_view(), name='tmdb-details'),
     path('tmdb/season/', TmdbSeasonView.as_view(), name='tmdb-season'),
     path('subtitles/', SubtitlesView.as_view(), name='subtitles'),
+    path('translate/', TranslateView.as_view(), name='translate'),
     path('test/', RunTestView.as_view(), name='run-test'),
     path('history/', TestHistoryListView.as_view(), name='test-history'),
     path('probe/', ProbeStreamView.as_view(), name='probe-stream'),

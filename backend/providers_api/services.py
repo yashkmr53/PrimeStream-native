@@ -20,51 +20,62 @@ _HOME_FEED_TTL_SEC = 600
 _IMDB_ID_CACHE = {}
 _SUBTITLES_CACHE = {}
 _SUBTITLES_TTL_SEC = 1800
+_TRANSLATE_CACHE = {}
 
-_LANG_NAME_MAP = {
-    'eng': 'English',
-    'en': 'English',
-    'hin': 'Hindi',
-    'hi': 'Hindi',
-    'spa': 'Spanish',
-    'es': 'Spanish',
-    'fre': 'French',
-    'fra': 'French',
-    'fr': 'French',
-    'ger': 'German',
-    'deu': 'German',
-    'de': 'German',
-    'ita': 'Italian',
-    'it': 'Italian',
-    'por': 'Portuguese',
-    'pob': 'Portuguese (BR)',
-    'pt': 'Portuguese',
-    'jpn': 'Japanese',
-    'ja': 'Japanese',
-    'kor': 'Korean',
-    'ko': 'Korean',
-    'ara': 'Arabic',
-    'ar': 'Arabic',
-    'rus': 'Russian',
-    'ru': 'Russian',
-    'ben': 'Bengali',
-    'bn': 'Bengali',
-    'tam': 'Tamil',
-    'ta': 'Tamil',
-    'tel': 'Telugu',
-    'te': 'Telugu',
-    'chi': 'Chinese',
-    'zho': 'Chinese',
-    'zh': 'Chinese',
-    'tur': 'Turkish',
-    'tr': 'Turkish',
-    'ind': 'Indonesian',
-    'id': 'Indonesian',
-    'dut': 'Dutch',
-    'nld': 'Dutch',
-    'nl': 'Dutch',
-    'pol': 'Polish',
-    'pl': 'Polish',
+_LANG_META_MAP = {
+    'eng': ('English', 'en'), 'en': ('English', 'en'),
+    'hin': ('Hindi', 'hi'), 'hi': ('Hindi', 'hi'),
+    'spa': ('Spanish', 'es'), 'es': ('Spanish', 'es'),
+    'fre': ('French', 'fr'), 'fra': ('French', 'fr'), 'fr': ('French', 'fr'),
+    'ger': ('German', 'de'), 'deu': ('German', 'de'), 'de': ('German', 'de'),
+    'ita': ('Italian', 'it'), 'it': ('Italian', 'it'),
+    'por': ('Portuguese', 'pt'), 'pt': ('Portuguese', 'pt'),
+    'pob': ('Portuguese (Brazil)', 'pt'), 'pt-br': ('Portuguese (Brazil)', 'pt'),
+    'jpn': ('Japanese', 'ja'), 'ja': ('Japanese', 'ja'),
+    'kor': ('Korean', 'ko'), 'ko': ('Korean', 'ko'),
+    'ara': ('Arabic', 'ar'), 'ar': ('Arabic', 'ar'),
+    'rus': ('Russian', 'ru'), 'ru': ('Russian', 'ru'),
+    'ben': ('Bengali', 'bn'), 'bn': ('Bengali', 'bn'),
+    'tam': ('Tamil', 'ta'), 'ta': ('Tamil', 'ta'),
+    'tel': ('Telugu', 'te'), 'te': ('Telugu', 'te'),
+    'chi': ('Chinese', 'zh'), 'zho': ('Chinese', 'zh'), 'zh': ('Chinese', 'zh'),
+    'tur': ('Turkish', 'tr'), 'tr': ('Turkish', 'tr'),
+    'ind': ('Indonesian', 'id'), 'id': ('Indonesian', 'id'),
+    'dut': ('Dutch', 'nl'), 'nld': ('Dutch', 'nl'), 'nl': ('Dutch', 'nl'),
+    'pol': ('Polish', 'pl'), 'pl': ('Polish', 'pl'),
+    'ukr': ('Ukrainian', 'uk'), 'uk': ('Ukrainian', 'uk'),
+    'ell': ('Greek', 'el'), 'gre': ('Greek', 'el'), 'el': ('Greek', 'el'),
+    'sqi': ('Albanian', 'sq'), 'alb': ('Albanian', 'sq'), 'sq': ('Albanian', 'sq'),
+    'ces': ('Czech', 'cs'), 'cze': ('Czech', 'cs'), 'cs': ('Czech', 'cs'),
+    'swe': ('Swedish', 'sv'), 'sv': ('Swedish', 'sv'),
+    'nor': ('Norwegian', 'no'), 'nob': ('Norwegian', 'no'), 'nno': ('Norwegian', 'no'), 'no': ('Norwegian', 'no'),
+    'dan': ('Danish', 'da'), 'da': ('Danish', 'da'),
+    'fin': ('Finnish', 'fi'), 'fi': ('Finnish', 'fi'),
+    'hun': ('Hungarian', 'hu'), 'hu': ('Hungarian', 'hu'),
+    'ron': ('Romanian', 'ro'), 'rum': ('Romanian', 'ro'), 'ro': ('Romanian', 'ro'),
+    'bul': ('Bulgarian', 'bg'), 'bg': ('Bulgarian', 'bg'),
+    'hrv': ('Croatian', 'hr'), 'hr': ('Croatian', 'hr'),
+    'srp': ('Serbian', 'sr'), 'sr': ('Serbian', 'sr'),
+    'slk': ('Slovak', 'sk'), 'slo': ('Slovak', 'sk'), 'sk': ('Slovak', 'sk'),
+    'slv': ('Slovenian', 'sl'), 'sl': ('Slovenian', 'sl'),
+    'vie': ('Vietnamese', 'vi'), 'vi': ('Vietnamese', 'vi'),
+    'tha': ('Thai', 'th'), 'th': ('Thai', 'th'),
+    'may': ('Malay', 'ms'), 'msa': ('Malay', 'ms'), 'ms': ('Malay', 'ms'),
+    'fas': ('Persian', 'fa'), 'per': ('Persian', 'fa'), 'fa': ('Persian', 'fa'),
+    'heb': ('Hebrew', 'he'), 'he': ('Hebrew', 'he'),
+    'urd': ('Urdu', 'ur'), 'ur': ('Urdu', 'ur'),
+    'mar': ('Marathi', 'mr'), 'mr': ('Marathi', 'mr'),
+    'mal': ('Malayalam', 'ml'), 'ml': ('Malayalam', 'ml'),
+    'kan': ('Kannada', 'kn'), 'kn': ('Kannada', 'kn'),
+    'pan': ('Punjabi', 'pa'), 'pa': ('Punjabi', 'pa'),
+    'guj': ('Gujarati', 'gu'), 'gu': ('Gujarati', 'gu'),
+    'est': ('Estonian', 'et'), 'et': ('Estonian', 'et'),
+    'lav': ('Latvian', 'lv'), 'lv': ('Latvian', 'lv'),
+    'lit': ('Lithuanian', 'lt'), 'lt': ('Lithuanian', 'lt'),
+    'bos': ('Bosnian', 'bs'), 'bs': ('Bosnian', 'bs'),
+    'mkd': ('Macedonian', 'mk'), 'mac': ('Macedonian', 'mk'), 'mk': ('Macedonian', 'mk'),
+    'cat': ('Catalan', 'ca'), 'ca': ('Catalan', 'ca'),
+    'tgl': ('Filipino', 'tl'), 'fil': ('Filipino', 'tl'), 'tl': ('Filipino', 'tl'),
 }
 
 
@@ -568,7 +579,7 @@ def fetch_opensubtitles(
     else:
         video_id = resolved_imdb
 
-    cache_key = f'{stremio_type}:{video_id}'
+    cache_key = f'{stremio_type}:{video_id}:v2'
     now = time.monotonic()
     cached = _SUBTITLES_CACHE.get(cache_key)
     if cached and (now - cached['ts'] < _SUBTITLES_TTL_SEC):
@@ -582,14 +593,39 @@ def fetch_opensubtitles(
     resp.raise_for_status()
     raw_subs = resp.json().get('subtitles') or []
 
-    priority_langs = ['eng', 'en', 'hin', 'hi', 'spa', 'es', 'fre', 'fra', 'fr', 'por', 'pob', 'ger', 'deu', 'ara', 'jpn', 'kor']
+    priority_langs = ['eng', 'en', 'hin', 'hi', 'spa', 'es', 'fre', 'fra', 'fr', 'por', 'pob', 'ger', 'deu', 'ara', 'jpn', 'kor', 'ita', 'rus', 'tur']
     priority_rank = {code: idx for idx, code in enumerate(priority_langs)}
 
-    per_lang_counts = {}
+    def release_score(item: dict) -> int:
+        name = f"{item.get('movieReleaseName') or ''} {item.get('subtitleFileName') or ''} {item.get('releaseFormat') or ''}".lower()
+        if 'bluray' in name or 'bdrip' in name:
+            return 0
+        if 'web-dl' in name or 'webrip' in name or 'web' in name:
+            return 1
+        if 'hdtv' in name:
+            return 2
+        return 3
+
+    def detect_badge(item: dict) -> str:
+        text = f"{item.get('movieReleaseName') or ''} {item.get('subtitleFileName') or ''} {item.get('releaseFormat') or ''}".lower()
+        if 'bluray' in text or 'bdrip' in text:
+            return 'BluRay'
+        if 'web-dl' in text or 'webrip' in text:
+            return 'WEB-DL'
+        if 'hdtv' in text:
+            return 'HDTV'
+        if 'dvd' in text:
+            return 'DVD'
+        return 'OpenSubtitles'
+
+    seen_languages = set()
     selected = []
     ordered_raw = sorted(
         raw_subs,
-        key=lambda item: priority_rank.get(str(item.get('lang') or '').lower(), 999),
+        key=lambda item: (
+            priority_rank.get(str(item.get('lang') or '').lower(), 999),
+            release_score(item),
+        ),
     )
 
     for item in ordered_raw:
@@ -597,28 +633,90 @@ def fetch_opensubtitles(
         if not is_http_url(url):
             continue
         lang_code = str(item.get('lang') or 'und').lower()
-        count = per_lang_counts.get(lang_code, 0)
-        if count >= 2:
+        lang_name, iso2 = _LANG_META_MAP.get(lang_code, (lang_code.upper(), lang_code[:2] or 'en'))
+        if lang_name in seen_languages:
             continue
-        per_lang_counts[lang_code] = count + 1
+        seen_languages.add(lang_name)
 
-        lang_name = _LANG_NAME_MAP.get(lang_code, lang_code.upper())
-        label = lang_name if count == 0 else f'{lang_name} ({count + 1})'
+        badge = detect_badge(item)
         selected.append({
-            'id': str(item.get('id') or f'{lang_code}-{count}'),
+            'id': str(item.get('id') or f'{lang_code}-{len(selected)}'),
             'lang': lang_code,
+            'iso2': iso2,
             'languageName': lang_name,
-            'label': label,
-            'url': url,
+            'label': lang_name,
+            'badge': badge,
             'releaseName': item.get('movieReleaseName') or item.get('subtitleFileName') or '',
+            'url': url,
             'source': 'OpenSubtitles',
         })
-        if len(selected) >= 30:
+        if len(selected) >= 35:
             break
 
     result = {'imdbId': resolved_imdb, 'subtitles': selected}
     _SUBTITLES_CACHE[cache_key] = {'ts': now, 'data': result}
     return result
+
+
+def translate_cue_texts(texts: list[str], source_lang: str = 'en', target_lang: str = 'hi') -> list[str]:
+    src = _LANG_META_MAP.get(source_lang.lower(), (source_lang, source_lang[:2] or 'en'))[1]
+    tgt = _LANG_META_MAP.get(target_lang.lower(), (target_lang, target_lang[:2] or 'en'))[1]
+    if not texts or src == tgt:
+        return texts
+
+    output = list(texts)
+    missing_indices = []
+    for idx, txt in enumerate(texts):
+        clean = (txt or '').strip()
+        if not clean:
+            continue
+        cached = _TRANSLATE_CACHE.get((src, tgt, clean))
+        if cached is not None:
+            output[idx] = cached
+        else:
+            missing_indices.append(idx)
+
+    # Batch up to ~400 chars per MyMemory request using newline separator
+    pos = 0
+    while pos < len(missing_indices):
+        batch_indices = []
+        batch_lines = []
+        char_len = 0
+        while pos < len(missing_indices):
+            idx = missing_indices[pos]
+            line = (texts[idx] or '').replace('\n', ' ').strip()
+            if batch_lines and (char_len + len(line) + 1 > 400 or len(batch_lines) >= 8):
+                break
+            batch_indices.append(idx)
+            batch_lines.append(line)
+            char_len += len(line) + 1
+            pos += 1
+
+        joined = '\n'.join(batch_lines)
+        try:
+            resp = requests.get(
+                'https://api.mymemory.translated.net/get',
+                params={'q': joined, 'langpair': f'{src}|{tgt}'},
+                timeout=6,
+            )
+            if resp.ok:
+                payload = resp.json()
+                translated_blob = (payload.get('responseData') or {}).get('translatedText') or ''
+                parts = translated_blob.split('\n')
+                if len(parts) == len(batch_indices):
+                    for idx, orig, tr in zip(batch_indices, batch_lines, parts):
+                        clean_tr = tr.strip() or orig
+                        _TRANSLATE_CACHE[(src, tgt, orig)] = clean_tr
+                        output[idx] = clean_tr
+                elif len(batch_indices) == 1 and translated_blob.strip():
+                    orig = batch_lines[0]
+                    clean_tr = translated_blob.strip()
+                    _TRANSLATE_CACHE[(src, tgt, orig)] = clean_tr
+                    output[batch_indices[0]] = clean_tr
+        except Exception:
+            pass
+
+    return output
 
 
 def rewrite_m3u8(playlist_text: str, base_url: str, encoded_headers: str) -> str:

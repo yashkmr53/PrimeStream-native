@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { fetchOpenSubtitles } from '../api';
+import { fetchOpenSubtitles, translateTexts } from '../api';
 import {
   ArrowLeftIcon,
   CaptionsIcon,
@@ -89,8 +89,136 @@ function formatTime(sec) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+const TRANSLATE_TARGETS = [
+  { code: 'original', label: 'Original' },
+  { code: 'en', label: 'English' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'es', label: 'Spanish' },
+  { code: 'fr', label: 'French' },
+  { code: 'de', label: 'German' },
+  { code: 'ar', label: 'Arabic' },
+  { code: 'pt', label: 'Portuguese' },
+  { code: 'bn', label: 'Bengali' },
+  { code: 'ta', label: 'Tamil' },
+  { code: 'te', label: 'Telugu' },
+  { code: 'ja', label: 'Japanese' },
+  { code: 'ko', label: 'Korean' },
+];
+
+const SUB_CODE_MAP = {
+  en: ['English', 'en'], eng: ['English', 'en'],
+  hi: ['Hindi', 'hi'], hin: ['Hindi', 'hi'],
+  es: ['Spanish', 'es'], spa: ['Spanish', 'es'],
+  fr: ['French', 'fr'], fre: ['French', 'fr'], fra: ['French', 'fr'],
+  de: ['German', 'de'], ger: ['German', 'de'], deu: ['German', 'de'],
+  it: ['Italian', 'it'], ita: ['Italian', 'it'],
+  pt: ['Portuguese', 'pt'], por: ['Portuguese', 'pt'], pob: ['Portuguese (Brazil)', 'pt'],
+  ja: ['Japanese', 'ja'], jpn: ['Japanese', 'ja'],
+  ko: ['Korean', 'ko'], kor: ['Korean', 'ko'],
+  ar: ['Arabic', 'ar'], ara: ['Arabic', 'ar'],
+  ru: ['Russian', 'ru'], rus: ['Russian', 'ru'],
+  bn: ['Bengali', 'bn'], ben: ['Bengali', 'bn'],
+  ta: ['Tamil', 'ta'], tam: ['Tamil', 'ta'],
+  te: ['Telugu', 'te'], tel: ['Telugu', 'te'],
+  zh: ['Chinese', 'zh'], chi: ['Chinese', 'zh'], zho: ['Chinese', 'zh'],
+  tr: ['Turkish', 'tr'], tur: ['Turkish', 'tr'],
+  id: ['Indonesian', 'id'], ind: ['Indonesian', 'id'],
+  nl: ['Dutch', 'nl'], dut: ['Dutch', 'nl'], nld: ['Dutch', 'nl'],
+  pl: ['Polish', 'pl'], pol: ['Polish', 'pl'],
+  uk: ['Ukrainian', 'uk'], ukr: ['Ukrainian', 'uk'],
+  el: ['Greek', 'el'], ell: ['Greek', 'el'], gre: ['Greek', 'el'],
+  sq: ['Albanian', 'sq'], sqi: ['Albanian', 'sq'], alb: ['Albanian', 'sq'],
+  cs: ['Czech', 'cs'], ces: ['Czech', 'cs'], cze: ['Czech', 'cs'],
+  sv: ['Swedish', 'sv'], swe: ['Swedish', 'sv'],
+  no: ['Norwegian', 'no'], nor: ['Norwegian', 'no'], nob: ['Norwegian', 'no'], nno: ['Norwegian', 'no'],
+  da: ['Danish', 'da'], dan: ['Danish', 'da'],
+  fi: ['Finnish', 'fi'], fin: ['Finnish', 'fi'],
+  hu: ['Hungarian', 'hu'], hun: ['Hungarian', 'hu'],
+  ro: ['Romanian', 'ro'], ron: ['Romanian', 'ro'], rum: ['Romanian', 'ro'],
+  bg: ['Bulgarian', 'bg'], bul: ['Bulgarian', 'bg'],
+  hr: ['Croatian', 'hr'], hrv: ['Croatian', 'hr'],
+  sr: ['Serbian', 'sr'], srp: ['Serbian', 'sr'],
+  sk: ['Slovak', 'sk'], slk: ['Slovak', 'sk'], slo: ['Slovak', 'sk'],
+  sl: ['Slovenian', 'sl'], slv: ['Slovenian', 'sl'],
+  vi: ['Vietnamese', 'vi'], vie: ['Vietnamese', 'vi'],
+  th: ['Thai', 'th'], tha: ['Thai', 'th'],
+  ms: ['Malay', 'ms'], may: ['Malay', 'ms'], msa: ['Malay', 'ms'],
+  fa: ['Persian', 'fa'], fas: ['Persian', 'fa'], per: ['Persian', 'fa'],
+  he: ['Hebrew', 'he'], heb: ['Hebrew', 'he'],
+  ur: ['Urdu', 'ur'], urd: ['Urdu', 'ur'],
+};
+
+function resolveSubtitleMeta(rawLabel, explicitIso2 = '') {
+  const clean = String(rawLabel || '').trim();
+  const key = clean.toLowerCase().replace(/\s*\(\d+\)$/, '');
+  if (SUB_CODE_MAP[key]) {
+    const [name, iso2] = SUB_CODE_MAP[key];
+    return { name, iso2 };
+  }
+  if (explicitIso2 && SUB_CODE_MAP[explicitIso2.toLowerCase()]) {
+    const [name, iso2] = SUB_CODE_MAP[explicitIso2.toLowerCase()];
+    return { name: clean || name, iso2 };
+  }
+  try {
+    if (typeof Intl !== 'undefined' && Intl.DisplayNames && /^[a-z]{2,3}$/i.test(key)) {
+      const display = new Intl.DisplayNames(['en'], { type: 'language' }).of(key);
+      if (display && display.toLowerCase() !== key) {
+        return { name: display, iso2: key.slice(0, 2) };
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  const titled = clean
+    ? clean.charAt(0).toUpperCase() + clean.slice(1)
+    : 'Subtitle';
+  return { name: titled, iso2: explicitIso2 || (key.length >= 2 ? key.slice(0, 2) : 'en') };
+}
+
+function parseVttTimestamp(raw) {
+  const parts = raw.trim().replace(',', '.').split(':');
+  if (parts.length === 3) {
+    return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+  }
+  if (parts.length === 2) {
+    return Number(parts[0]) * 60 + Number(parts[1]);
+  }
+  return NaN;
+}
+
+function parseVttCues(vttText) {
+  const lines = String(vttText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n');
+  const cues = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (line.includes('-->')) {
+      const [rawStart, rawEndRest] = line.split('-->');
+      const rawEnd = (rawEndRest || '').trim().split(/\s+/)[0];
+      const start = parseVttTimestamp(rawStart);
+      const end = parseVttTimestamp(rawEnd);
+      i += 1;
+      const textLines = [];
+      while (i < lines.length && lines[i].trim() !== '') {
+        textLines.push(lines[i].replace(/<[^>]+>/g, '').trim());
+        i += 1;
+      }
+      const text = textLines.filter(Boolean).join('\n');
+      if (Number.isFinite(start) && Number.isFinite(end) && text) {
+        cues.push({ start, end, text });
+      }
+    } else {
+      i += 1;
+    }
+  }
+  return cues;
+}
+
 function srtToVtt(text) {
-  const clean = text.replace(/^\uFEFF/, '');
+  const clean = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   if (clean.trimStart().startsWith('WEBVTT')) return clean;
   const converted = clean.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
   return `WEBVTT\n\n${converted}`;
@@ -180,6 +308,12 @@ export default function StreamPlayer({
   const [customSubTrack, setCustomSubTrack] = useState(null);
   const [openSubtitles, setOpenSubtitles] = useState([]);
   const [loadingOpenSubs, setLoadingOpenSubs] = useState(false);
+  const [subSearchQuery, setSubSearchQuery] = useState('');
+  const [liveTranslateLang, setLiveTranslateLang] = useState('original');
+  const [parsedCues, setParsedCues] = useState([]);
+  const [translatedTick, setTranslatedTick] = useState(0);
+  const translatedCacheRef = useRef(new Map());
+  const translatingKeysRef = useRef(new Set());
 
   const [hlsLevels, setHlsLevels] = useState([]);
   const [activeHlsLevel, setActiveHlsLevel] = useState(-1);
@@ -287,9 +421,12 @@ export default function StreamPlayer({
         if (activeStream.headers && Object.keys(activeStream.headers).length) {
           params.set('headers', JSON.stringify(activeStream.headers));
         }
+        const meta = resolveSubtitleMeta(s.language || s.name || s.label || `Track ${idx + 1}`);
         return {
           key: `remote-${idx}`,
-          label: s.language || s.name || s.label || `Track ${idx + 1}`,
+          label: meta.name,
+          iso2: meta.iso2,
+          badge: 'Embedded',
           src: `/api/proxy/?${params.toString()}`,
         };
       });
@@ -323,20 +460,140 @@ export default function StreamPlayer({
   const openSubTracks = useMemo(() => {
     return openSubtitles.map((s, idx) => {
       const params = new URLSearchParams({ url: s.url, vtt: '1' });
+      const meta = resolveSubtitleMeta(s.languageName || s.label || s.lang, s.iso2);
       return {
         key: `os-${s.id || idx}`,
-        label: s.label || s.languageName || `OpenSubtitles ${idx + 1}`,
-        source: 'OpenSubtitles',
+        label: meta.name,
+        iso2: meta.iso2,
+        badge: s.badge || 'OpenSubtitles',
         src: `/api/proxy/?${params.toString()}`,
       };
     });
   }, [openSubtitles]);
 
   const allSubTracks = useMemo(() => {
-    const list = [...streamTracks, ...openSubTracks];
-    if (customSubTrack) list.push(customSubTrack);
-    return list;
+    const deduped = [];
+    const seen = new Set();
+    for (const track of [...streamTracks, ...openSubTracks]) {
+      const normKey = track.label.toLowerCase();
+      if (seen.has(normKey)) continue;
+      seen.add(normKey);
+      deduped.push(track);
+    }
+    if (customSubTrack) deduped.push({ ...customSubTrack, badge: 'Local File', iso2: 'en' });
+    return deduped;
   }, [streamTracks, openSubTracks, customSubTrack]);
+
+  const filteredSubTracks = useMemo(() => {
+    const q = subSearchQuery.trim().toLowerCase();
+    if (!q) return allSubTracks;
+    return allSubTracks.filter(
+      (t) =>
+        t.label.toLowerCase().includes(q) ||
+        (t.badge || '').toLowerCase().includes(q)
+    );
+  }, [allSubTracks, subSearchQuery]);
+
+  const activeTrack = useMemo(
+    () => allSubTracks.find((t) => t.key === activeSubKey) || null,
+    [allSubTracks, activeSubKey]
+  );
+
+  useEffect(() => {
+    if (!activeTrack) {
+      setParsedCues([]);
+      return undefined;
+    }
+    let cancelled = false;
+    fetch(activeTrack.src)
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((vtt) => {
+        if (!cancelled) setParsedCues(parseVttCues(vtt));
+      })
+      .catch(() => {
+        if (!cancelled) setParsedCues([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTrack]);
+
+  const activeCueIndex = useMemo(() => {
+    if (!parsedCues.length || activeSubKey === 'off') return -1;
+    return parsedCues.findIndex((c) => currentTime >= c.start && currentTime <= c.end);
+  }, [parsedCues, currentTime, activeSubKey]);
+
+  const activeCue = activeCueIndex >= 0 ? parsedCues[activeCueIndex] : null;
+
+  useEffect(() => {
+    if (
+      !activeTrack ||
+      !parsedCues.length ||
+      liveTranslateLang === 'original' ||
+      liveTranslateLang === activeTrack.iso2
+    ) {
+      return undefined;
+    }
+
+    // Find current or next upcoming cue index
+    let startIdx = activeCueIndex;
+    if (startIdx < 0) {
+      startIdx = parsedCues.findIndex((c) => c.end >= currentTime);
+    }
+    if (startIdx < 0) return undefined;
+
+    const slice = parsedCues.slice(startIdx, startIdx + 8);
+    const toFetch = [];
+    for (const cue of slice) {
+      const cacheKey = `${activeTrack.iso2}|${liveTranslateLang}|${cue.text}`;
+      if (
+        !translatedCacheRef.current.has(cacheKey) &&
+        !translatingKeysRef.current.has(cacheKey)
+      ) {
+        toFetch.push({ cue, cacheKey });
+      }
+    }
+    if (!toFetch.length) return undefined;
+
+    for (const item of toFetch) translatingKeysRef.current.add(item.cacheKey);
+
+    let cancelled = false;
+    translateTexts({
+      texts: toFetch.map((x) => x.cue.text),
+      sourceLang: activeTrack.iso2 || 'en',
+      targetLang: liveTranslateLang,
+    })
+      .then((res) => {
+        const list = res?.translations || [];
+        toFetch.forEach((item, i) => {
+          translatingKeysRef.current.delete(item.cacheKey);
+          if (list[i]) {
+            translatedCacheRef.current.set(item.cacheKey, list[i]);
+          }
+        });
+        if (!cancelled) setTranslatedTick((t) => t + 1);
+      })
+      .catch(() => {
+        for (const item of toFetch) translatingKeysRef.current.delete(item.cacheKey);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTrack, parsedCues, activeCueIndex, currentTime, liveTranslateLang]);
+
+  const displayedCaption = useMemo(() => {
+    if (!activeCue || activeSubKey === 'off') return '';
+    if (
+      !activeTrack ||
+      liveTranslateLang === 'original' ||
+      liveTranslateLang === activeTrack.iso2
+    ) {
+      return activeCue.text;
+    }
+    const key = `${activeTrack.iso2}|${liveTranslateLang}|${activeCue.text}`;
+    return translatedCacheRef.current.get(key) || activeCue.text;
+  }, [activeCue, activeSubKey, activeTrack, liveTranslateLang, translatedTick]);
 
   useEffect(() => {
     return () => {
@@ -487,9 +744,9 @@ export default function StreamPlayer({
     if (!video || !video.textTracks) return;
     for (let i = 0; i < video.textTracks.length; i++) {
       const track = video.textTracks[i];
-      track.mode = track.id === activeSubKey ? 'showing' : 'disabled';
+      track.mode = pipMode === 'native' && track.id === activeSubKey ? 'showing' : 'disabled';
     }
-  }, [activeSubKey, allSubTracks]);
+  }, [activeSubKey, allSubTracks, pipMode]);
 
   const pipModeRef = useRef(pipMode);
   pipModeRef.current = pipMode;
@@ -1426,6 +1683,19 @@ export default function StreamPlayer({
           </div>
         )}
 
+        {!pipMode && displayedCaption && (
+          <div
+            className={`pv-caption-overlay ${hudVisible ? 'hud-open' : ''}`}
+            aria-live="polite"
+          >
+            <div className="pv-caption-pill">
+              {displayedCaption.split('\n').map((line, i) => (
+                <div key={i}>{line}</div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {showPlayerLoader && (
           <div className="pv-glass-loader" onClick={(e) => e.stopPropagation()}>
             <div className="pv-glass-spinner" />
@@ -1633,43 +1903,103 @@ export default function StreamPlayer({
         </div>
       )}
 
-      {!isFetchingInitial && openMenu === 'subtitles' && (
-        <div className="pv-sub-popover mac-glass" onClick={(e) => e.stopPropagation()}>
-          <div className="pv-sub-title">Subtitles (OpenSubtitles)</div>
-          <button
-            type="button"
-            className={`pv-sub-item ${activeSubKey === 'off' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveSubKey('off');
-              setOpenMenu(null);
-            }}
-          >
-            Off
-          </button>
-          {loadingOpenSubs && !allSubTracks.length && (
-            <div className="pv-player-subtitle" style={{ padding: '4px 10px' }}>
-              Fetching OpenSubtitles...
-            </div>
-          )}
-          {allSubTracks.map((t) => (
+      {!pipMode && !isFetchingInitial && openMenu === 'subtitles' && (
+        <div className="pv-sub-popover pv-sub-popover-lg mac-glass" onClick={(e) => e.stopPropagation()}>
+          <div className="pv-sub-head-row">
+            <div className="pv-sub-title">Live Captions &amp; Subtitles</div>
             <button
-              key={t.key}
               type="button"
-              className={`pv-sub-item ${activeSubKey === t.key ? 'active' : ''}`}
+              className={`pv-live-cc-toggle ${activeSubKey !== 'off' ? 'active' : ''}`}
               onClick={() => {
-                setActiveSubKey(t.key);
+                if (activeSubKey !== 'off') {
+                  setActiveSubKey('off');
+                } else {
+                  const preferred =
+                    allSubTracks.find((t) => t.iso2 === 'en') || allSubTracks[0];
+                  if (preferred) setActiveSubKey(preferred.key);
+                }
+              }}
+            >
+              {activeSubKey !== 'off' ? 'Captions On' : 'Captions Off'}
+            </button>
+          </div>
+
+          <div className="pv-translate-bar">
+            <label htmlFor="pv-translate-select" className="pv-translate-label">
+              Live Translate
+            </label>
+            <select
+              id="pv-translate-select"
+              className="pv-translate-select"
+              value={liveTranslateLang}
+              onChange={(e) => {
+                const nextLang = e.target.value;
+                setLiveTranslateLang(nextLang);
+                if (nextLang !== 'original' && activeSubKey === 'off') {
+                  const preferred =
+                    allSubTracks.find((t) => t.iso2 === 'en') || allSubTracks[0];
+                  if (preferred) setActiveSubKey(preferred.key);
+                }
+              }}
+            >
+              {TRANSLATE_TARGETS.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {allSubTracks.length > 5 && (
+            <input
+              type="text"
+              className="pv-sub-search"
+              value={subSearchQuery}
+              onChange={(e) => setSubSearchQuery(e.target.value)}
+              placeholder="Filter language..."
+              aria-label="Filter subtitle languages"
+            />
+          )}
+
+          <div className="pv-sub-scroll">
+            <button
+              type="button"
+              className={`pv-sub-item pv-sub-row ${activeSubKey === 'off' ? 'active' : ''}`}
+              onClick={() => {
+                setActiveSubKey('off');
                 setOpenMenu(null);
               }}
             >
-              {t.label}
+              <span>Off</span>
             </button>
-          ))}
+            {loadingOpenSubs && !allSubTracks.length && (
+              <div className="pv-player-subtitle" style={{ padding: '6px 10px' }}>
+                Finding subtitles...
+              </div>
+            )}
+            {filteredSubTracks.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                className={`pv-sub-item pv-sub-row ${activeSubKey === t.key ? 'active' : ''}`}
+                onClick={() => {
+                  setActiveSubKey(t.key);
+                  setOpenMenu(null);
+                }}
+              >
+                <span className="pv-sub-lang-name">{t.label}</span>
+                {t.badge && <span className="pv-sub-badge">{t.badge}</span>}
+              </button>
+            ))}
+          </div>
+
+          <div className="pv-sub-divider" />
           <button
             type="button"
-            className="pv-sub-item"
+            className="pv-sub-item pv-sub-row"
             onClick={() => subtitleFileRef.current?.click()}
           >
-            Load .srt / .vtt file...
+            <span>Upload .srt / .vtt file...</span>
           </button>
           <input
             ref={subtitleFileRef}

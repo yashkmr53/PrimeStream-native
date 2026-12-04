@@ -16,6 +16,7 @@ from .serializers import (
     ProbeRequestSerializer,
     TestRunHistorySerializer,
     TestRunRequestSerializer,
+    TranslateRequestSerializer,
 )
 from .services import (
     fetch_opensubtitles,
@@ -30,6 +31,7 @@ from .services import (
     rewrite_m3u8,
     sanitize_headers,
     search_tmdb,
+    translate_cue_texts,
 )
 
 
@@ -140,6 +142,19 @@ class SubtitlesView(APIView):
             return Response(data)
         except Exception as exc:
             return Response({'imdbId': imdb_id, 'subtitles': [], 'error': str(exc)}, status=status.HTTP_200_OK)
+
+
+class TranslateView(APIView):
+    def post(self, request):
+        serializer = TranslateRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        translated = translate_cue_texts(
+            texts=data['texts'],
+            source_lang=data.get('sourceLang', 'en'),
+            target_lang=data['targetLang'],
+        )
+        return Response({'translations': translated})
 
 
 class RunTestView(APIView):
