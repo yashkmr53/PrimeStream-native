@@ -59,12 +59,29 @@ function normalizeQualityLabel(rawQuality) {
   return q;
 }
 
+function getHlsLevelQualityLabel(lvl, idx) {
+  const h = Number(lvl?.height) || 0;
+  const w = Number(lvl?.width) || 0;
+  if (h >= 2000 || w >= 3800) return '4K';
+  if (h >= 1400 || w >= 2500) return '1440p';
+  if (h >= 1000 || w >= 1900) return '1080p';
+  if (h >= 680 || w >= 1200) return '720p';
+  if (h >= 450 || w >= 800) return '480p';
+  if (h >= 340) return '360p';
+  if (h > 0) return `${h}p`;
+  return `Level ${idx + 1}`;
+}
+
 function qualityRank(label) {
-  if (/2160|4k/i.test(label)) return 5;
-  if (/1440/i.test(label)) return 4;
-  if (/1080/i.test(label)) return 3;
-  if (/720/i.test(label)) return 2;
-  if (/480/i.test(label)) return 1;
+  if (/^auto$/i.test(label)) return 1000;
+  if (/2160|4k/i.test(label)) return 700;
+  if (/1440/i.test(label)) return 600;
+  if (/1080/i.test(label)) return 500;
+  if (/720/i.test(label)) return 400;
+  if (/480/i.test(label)) return 300;
+  if (/360/i.test(label)) return 200;
+  const match = String(label || '').match(/(\d+)\s*p/i);
+  if (match) return Math.min(199, parseInt(match[1], 10));
   return 0;
 }
 
@@ -396,6 +413,41 @@ export default function StreamPlayer({
     );
     return Array.from(unique).sort((a, b) => qualityRank(b) - qualityRank(a));
   }, [enrichedStreams, unavailableMap]);
+
+  const hlsLevelMap = useMemo(() => {
+    const map = new Map();
+    if (hlsLevels.length <= 1) return map;
+    hlsLevels.forEach((lvl, idx) => {
+      const label = getHlsLevelQualityLabel(lvl, idx);
+      const bitrate = Number(lvl?.bitrate) || 0;
+      const existing = map.get(label);
+      if (!existing || bitrate >= existing.bitrate) {
+        map.set(label, { hlsIndex: idx, bitrate });
+      }
+    });
+    return map;
+  }, [hlsLevels]);
+
+  const resolutionOptions = useMemo(() => {
+    const unique = new Set(availableResolutions.filter((q) => q !== 'Auto'));
+    for (const label of hlsLevelMap.keys()) {
+      if (label !== 'Auto') unique.add(label);
+    }
+    const sorted = Array.from(unique).sort((a, b) => qualityRank(b) - qualityRank(a));
+    if (hlsLevels.length > 1 || availableResolutions.includes('Auto')) {
+      sorted.unshift('Auto');
+    }
+    return sorted;
+  }, [availableResolutions, hlsLevelMap, hlsLevels.length]);
+
+  const activeResolutionLabel = useMemo(() => {
+    if (hlsLevels.length > 1) {
+      if (activeHlsLevel === -1) return 'Auto';
+      const lvl = hlsLevels[activeHlsLevel];
+      if (lvl) return getHlsLevelQualityLabel(lvl, activeHlsLevel);
+    }
+    return enrichedStreams[activeIndex]?.qualityLabel || 'Auto';
+  }, [hlsLevels, activeHlsLevel, enrichedStreams, activeIndex]);
 
   const availableLanguages = useMemo(() => {
     const unique = new Set(
@@ -920,6 +972,23 @@ export default function StreamPlayer({
       onSelectIndex(match.idx);
     }
     setOpenMenu(null);
+  }
+
+  function handleSelectResolution(label) {
+    if (label === 'Auto' && hlsLevels.length > 1) {
+      if (hlsRef.current) hlsRef.current.currentLevel = -1;
+      setActiveHlsLevel(-1);
+      setOpenMenu(null);
+      return;
+    }
+    const hlsMatch = hlsLevels.length > 1 ? hlsLevelMap.get(label) : null;
+    if (hlsMatch) {
+      if (hlsRef.current) hlsRef.current.currentLevel = hlsMatch.hlsIndex;
+      setActiveHlsLevel(hlsMatch.hlsIndex);
+      setOpenMenu(null);
+      return;
+    }
+    handleSelectQualityLabel(label);
   }
 
   function handleSelectLanguageLabel(langLabel) {
@@ -1455,7 +1524,7 @@ export default function StreamPlayer({
               activeStream &&
               !unavailableMap[activeIndex] && (
                 <div className="pv-glass-pill">
-                  {currentMeta?.qualityLabel || 'Auto'} • {currentMeta?.languageLabel || 'Original'} •{' '}
+                  {activeResolutionLabel} • {currentMeta?.languageLabel || 'Original'} •{' '}
                   {activeStream.providerName || activeStream.providerId}
                 </div>
               )}
@@ -1827,42 +1896,12 @@ export default function StreamPlayer({
       {!isFetchingInitial && openMenu === 'quality' && (
         <div className="pv-sub-popover mac-glass" onClick={(e) => e.stopPropagation()}>
           <div className="pv-sub-title">Resolution</div>
-          {hlsLevels.length > 1 && (
-            <>
-              <button
-                type="button"
-                className={`pv-sub-item ${activeHlsLevel === -1 ? 'active' : ''}`}
-                onClick={() => {
-                  if (hlsRef.current) hlsRef.current.currentLevel = -1;
-                  setActiveHlsLevel(-1);
-                  setOpenMenu(null);
-                }}
-              >
-                HLS Auto
-              </button>
-              {hlsLevels.map((lvl, idx) => (
-                <button
-                  key={`hls-q-${idx}`}
-                  type="button"
-                  className={`pv-sub-item ${activeHlsLevel === idx ? 'active' : ''}`}
-                  onClick={() => {
-                    if (hlsRef.current) hlsRef.current.currentLevel = idx;
-                    setActiveHlsLevel(idx);
-                    setOpenMenu(null);
-                  }}
-                >
-                  {lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`}
-                </button>
-              ))}
-              <div className="pv-sub-divider" />
-            </>
-          )}
-          {availableResolutions.map((qLabel) => (
+          {resolutionOptions.map((qLabel) => (
             <button
               key={qLabel}
               type="button"
-              className={`pv-sub-item ${currentMeta?.qualityLabel === qLabel ? 'active' : ''}`}
-              onClick={() => handleSelectQualityLabel(qLabel)}
+              className={`pv-sub-item ${activeResolutionLabel === qLabel ? 'active' : ''}`}
+              onClick={() => handleSelectResolution(qLabel)}
             >
               {qLabel}
             </button>
@@ -2199,7 +2238,7 @@ export default function StreamPlayer({
                 title="Resolution"
               >
                 <SlidersIcon size={13} />
-                <span>{currentMeta?.qualityLabel || 'Auto'}</span>
+                <span>{activeResolutionLabel}</span>
               </button>
 
               <button
