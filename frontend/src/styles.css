@@ -1470,9 +1470,10 @@ select:focus-visible {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(56, 189, 248, 0) 15%, #38bdf8 75%, #ffffff 100%);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  background: transparent;
+  border: 3px solid rgba(255, 255, 255, 0.16);
+  border-top-color: #38bdf8;
+  border-right-color: rgba(255, 255, 255, 0.78);
   animation: pv-spin 0.85s linear infinite;
 }
 
@@ -1494,7 +1495,10 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: transparent;
+  padding: 0;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: none;
   box-shadow: none;
   pointer-events: none;
@@ -1504,9 +1508,10 @@ select:focus-visible {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(56, 189, 248, 0) 15%, #38bdf8 75%, #ffffff 100%);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  background: transparent;
+  border: 3px solid rgba(255, 255, 255, 0.18);
+  border-top-color: #38bdf8;
+  border-right-color: rgba(255, 255, 255, 0.82);
   animation: pv-spin 0.85s linear infinite;
 }
 
