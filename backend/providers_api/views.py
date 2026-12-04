@@ -24,6 +24,7 @@ from .services import (
     get_tmdb_season_episodes,
     invoke_node_runner,
     is_http_url,
+    probe_and_rank_results,
     probe_stream_url,
     rewrite_m3u8,
     sanitize_headers,
@@ -140,6 +141,7 @@ class RunTestView(APIView):
             return Response({'error': str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         results = output.get('results', [])
+        ranked_streams = probe_and_rank_results(results) if data.get('probeStreams') else []
         total_streams = sum(len(r.get('streams', [])) for r in results)
         total_duration_ms = output.get('totalDurationMs', 0)
 
@@ -159,6 +161,7 @@ class RunTestView(APIView):
             'runId': run_record.id,
             'totalDurationMs': total_duration_ms,
             'results': results,
+            'rankedStreams': ranked_streams,
         })
 
 

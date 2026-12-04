@@ -384,7 +384,13 @@ export default function StreamPlayer({
 
     const isHls = /\.m3u8(\?|$)/i.test(activeStream.url);
     if (isHls && Hls.isSupported()) {
-      hls = new Hls();
+      hls = new Hls({
+        enableWorker: true,
+        startFragPrefetch: true,
+        maxBufferLength: 20,
+        maxMaxBufferLength: 45,
+        abrEwmaDefaultEstimate: 5000000,
+      });
       hlsRef.current = hls;
       hls.loadSource(playbackUrl);
       hls.attachMedia(video);
@@ -941,6 +947,7 @@ export default function StreamPlayer({
         <video
           ref={videoRef}
           className={`pv-video pv-zoom-${zoomMode.id}`}
+          preload="auto"
           playsInline
           crossOrigin="anonymous"
           onLoadStart={() => {
@@ -1125,6 +1132,7 @@ export default function StreamPlayer({
                     setOpenMenu(null);
                   }}
                 >
+                  {s.latencyMs != null && s.probeOk ? `${s.latencyMs}ms • ` : ''}
                   {s.qualityLabel} • {s.languageLabel} • {s.providerName || s.providerId}
                   {reason ? ` (${reason})` : ''}
                 </button>

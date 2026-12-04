@@ -283,7 +283,7 @@ async function main() {
         const providerIds = Array.isArray(payload.providerIds) ? payload.providerIds : [];
         const settingsByProvider = payload.settingsByProvider || {};
         const startedAt = Date.now();
-        const results = await runWithConcurrency(providerIds, 4, (providerId) =>
+        const results = await runWithConcurrency(providerIds, Math.min(6, Math.max(1, providerIds.length)), (providerId) =>
             runProvider(providerId, {
                 tmdbId: payload.tmdbId,
                 mediaType: payload.mediaType || "movie",

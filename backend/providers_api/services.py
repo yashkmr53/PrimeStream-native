@@ -3,7 +3,7 @@ import os
 import re
 import subprocess
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode, urljoin, urlparse
@@ -325,31 +325,44 @@ def is_http_url(raw: str) -> bool:
         return False
 
 
-def probe_stream_url(url: str, headers: dict) -> dict:
+def probe_stream_url(url: str, headers: dict, timeout_sec: float = 10.0) -> dict:
     clean_headers = sanitize_headers(headers)
     if not any(k.lower() == 'range' for k in clean_headers):
         clean_headers['Range'] = 'bytes=0-2047'
 
     start = time.monotonic()
     try:
-        with requests.get(url, headers=clean_headers, stream=True, allow_redirects=True, timeout=10) as resp:
-            duration_ms = int((time.monotonic() - start) * 1000)
+        with requests.get(
+            url,
+            headers=clean_headers,
+            stream=True,
+            allow_redirects=True,
+            timeout=(min(2.5, timeout_sec), timeout_sec),
+        ) as resp:
             content_type = resp.headers.get('Content-Type', '')
             content_length = resp.headers.get('Content-Length') or resp.headers.get('Content-Range') or ''
-            preview = ''
-            if re.search(r'mpegurl|text|json', content_type, re.I) or re.search(r'\.m3u8(\?|$)', url, re.I):
-                chunk = next(resp.iter_content(chunk_size=1024, decode_unicode=False), b'')
-                preview = chunk.decode('utf-8', errors='replace')[:600]
+            is_hls = bool(
+                re.search(r'mpegurl', content_type, re.I) or re.search(r'\.m3u8(\?|$)', url, re.I)
+            )
+            is_html_ct = bool(re.search(r'text/html', content_type, re.I))
+
+            chunk = next(resp.iter_content(chunk_size=1024, decode_unicode=False), b'')
+            duration_ms = max(1, int((time.monotonic() - start) * 1000))
+            preview = chunk.decode('utf-8', errors='replace')[:600] if (is_hls or is_html_ct or re.search(r'text|json', content_type, re.I)) else ''
+
+            looks_html = is_html_ct or preview.lstrip().lower().startswith(('<!doctype html', '<html'))
+            valid_hls = (not is_hls) or ('#EXTM3U' in preview)
+            ok = (resp.ok or resp.status_code == 206) and not looks_html and valid_hls
 
             return {
-                'ok': resp.ok or resp.status_code == 206,
+                'ok': ok,
                 'status': resp.status_code,
                 'statusText': resp.reason,
                 'contentType': content_type,
                 'contentLength': content_length,
                 'finalUrl': resp.url,
                 'durationMs': duration_ms,
-                'preview': preview,
+                'preview': preview if (is_hls or not ok) else '',
             }
     except Exception as exc:
         return {
@@ -358,6 +371,113 @@ def probe_stream_url(url: str, headers: dict) -> dict:
             'durationMs': int((time.monotonic() - start) * 1000),
             'error': str(exc),
         }
+
+
+def _score_stream_for_latency(stream: dict, probe: dict | None, provider_duration_ms: int) -> float:
+    url = str(stream.get('url') or '').lower()
+    quality = str(stream.get('quality') or '').lower()
+    probe_ok = probe.get('ok') if probe else None
+
+    score = 0.0
+    if probe_ok is True:
+        score += 20000.0
+        latency_ms = min(6000, max(1, int(probe.get('durationMs') or 6000)))
+        score += float(6000 - latency_ms)
+    elif probe_ok is False:
+        score -= 10000.0
+
+    # Browser container compatibility & fast first-segment start
+    if re.search(r'\.m3u8(\?|$)', url):
+        score += 320.0
+    elif re.search(r'\.mp4(\?|$)', url):
+        score += 300.0
+    elif re.search(r'\.mkv(\?|$)', url):
+        score -= 400.0
+
+    if '1080' in quality:
+        score += 80.0
+    elif '2160' in quality or '4k' in quality:
+        score += 65.0
+    elif '720' in quality:
+        score += 55.0
+    elif '480' in quality:
+        score += 25.0
+
+    if provider_duration_ms > 0:
+        score += max(0.0, 400.0 - min(400.0, provider_duration_ms / 25.0))
+    return round(score, 2)
+
+
+def probe_and_rank_results(results: list, max_probes: int = 12, deadline_sec: float = 2.6) -> list:
+    """Concurrently measure TTFB/reachability for candidate streams and return ranked stream list."""
+    candidates = []
+    seen_urls = set()
+
+    for res in results:
+        pid = res.get('providerId')
+        for idx, stream in enumerate(res.get('streams') or []):
+            url = (stream.get('url') or '').strip()
+            if not is_http_url(url) or url in seen_urls:
+                continue
+            seen_urls.add(url)
+            is_mkv = bool(re.search(r'\.mkv(\?|$)', url, re.I))
+            candidates.append((is_mkv, len(candidates), res, idx, stream, pid))
+
+    candidates.sort(key=lambda c: (c[0], c[1]))
+    to_probe = candidates[:max_probes]
+    probe_by_url = {}
+
+    if to_probe:
+        executor = ThreadPoolExecutor(max_workers=min(10, len(to_probe)))
+        try:
+            future_to_url = {
+                executor.submit(
+                    probe_stream_url,
+                    item[4]['url'],
+                    item[4].get('headers') or {},
+                    deadline_sec,
+                ): item[4]['url']
+                for item in to_probe
+            }
+            try:
+                for fut in as_completed(future_to_url, timeout=deadline_sec):
+                    url = future_to_url[fut]
+                    try:
+                        probe_by_url[url] = fut.result()
+                    except Exception as exc:
+                        probe_by_url[url] = {'ok': False, 'status': 0, 'durationMs': int(deadline_sec * 1000), 'error': str(exc)}
+            except TimeoutError:
+                pass
+            for fut in future_to_url:
+                if not fut.done():
+                    fut.cancel()
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    ranked = []
+    for res in results:
+        pid = res.get('providerId')
+        p_dur = int(res.get('durationMs') or 0)
+        enriched_list = []
+        for stream in res.get('streams') or []:
+            url = (stream.get('url') or '').strip()
+            probe = probe_by_url.get(url)
+            score = _score_stream_for_latency(stream, probe, p_dur)
+            enriched = dict(stream)
+            enriched['providerId'] = pid
+            enriched['providerDurationMs'] = p_dur
+            enriched['rankScore'] = score
+            if probe:
+                enriched['probeOk'] = bool(probe.get('ok'))
+                enriched['latencyMs'] = probe.get('durationMs')
+                enriched['probeStatus'] = probe.get('status')
+            enriched_list.append(enriched)
+            ranked.append(enriched)
+        enriched_list.sort(key=lambda s: s.get('rankScore', 0), reverse=True)
+        res['streams'] = enriched_list
+
+    ranked.sort(key=lambda s: s.get('rankScore', 0), reverse=True)
+    return ranked
 
 
 def rewrite_m3u8(playlist_text: str, base_url: str, encoded_headers: str) -> str:

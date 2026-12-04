@@ -32,16 +32,65 @@ const PRIORITY_PROVIDERS = [
   'jyniq',
 ];
 
+const PROVIDER_PERF_KEY = 'primestream_provider_perf_v1';
+
+function readProviderPerf() {
+  try {
+    const raw = localStorage.getItem(PROVIDER_PERF_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function updateProviderPerf(results) {
+  try {
+    const perf = readProviderPerf();
+    for (const res of results || []) {
+      const id = res.providerId;
+      if (!id) continue;
+      const healthyStreams = (res.streams || []).filter((s) => s.probeOk === true);
+      const bestLatency = healthyStreams.length
+        ? Math.min(...healthyStreams.map((s) => Number(s.latencyMs) || 3000))
+        : null;
+      const prev = perf[id] || { hits: 0, misses: 0, ewmaMs: 1800 };
+      if (bestLatency !== null) {
+        const sample = bestLatency + Math.min(4000, Number(res.durationMs || 0) * 0.25);
+        perf[id] = {
+          hits: prev.hits + 1,
+          misses: prev.misses,
+          ewmaMs: Math.round(prev.ewmaMs * 0.55 + sample * 0.45),
+        };
+      } else {
+        perf[id] = {
+          hits: prev.hits,
+          misses: prev.misses + 1,
+          ewmaMs: Math.min(12000, Math.round(prev.ewmaMs * 1.15 + 400)),
+        };
+      }
+    }
+    localStorage.setItem(PROVIDER_PERF_KEY, JSON.stringify(perf));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function scoreStreamForBrowser(stream) {
+  if (typeof stream.rankScore === 'number') return stream.rankScore;
   const url = (stream.url || '').toLowerCase();
   const quality = String(stream.quality || '').toLowerCase();
   let score = 0;
-  if (/\.mp4(\?|$)/.test(url)) score += 100;
-  else if (/\.m3u8(\?|$)/.test(url)) score += 90;
-  else if (/\.mkv(\?|$)/.test(url)) score += 10;
-  if (quality.includes('1080')) score += 30;
-  else if (quality.includes('2160') || quality.includes('4k')) score += 25;
-  else if (quality.includes('720')) score += 20;
+  if (stream.probeOk === true) {
+    score += 20000 + Math.max(0, 6000 - Math.min(6000, Number(stream.latencyMs) || 3000));
+  } else if (stream.probeOk === false) {
+    score -= 10000;
+  }
+  if (/\.m3u8(\?|$)/.test(url)) score += 320;
+  else if (/\.mp4(\?|$)/.test(url)) score += 300;
+  else if (/\.mkv(\?|$)/.test(url)) score -= 400;
+  if (quality.includes('1080')) score += 80;
+  else if (quality.includes('2160') || quality.includes('4k')) score += 65;
+  else if (quality.includes('720')) score += 55;
   return score;
 }
 
@@ -125,11 +174,18 @@ export default function App() {
       .filter((p) => !p.supportedTypes?.length || p.supportedTypes.includes(mediaType))
       .map((p) => p.id);
 
-    const prioritySet = new Set(PRIORITY_PROVIDERS);
-    const ordered = [
-      ...PRIORITY_PROVIDERS.filter((id) => eligible.includes(id)),
-      ...eligible.filter((id) => !prioritySet.has(id)),
-    ];
+    const perf = readProviderPerf();
+    const priorityIdx = new Map(PRIORITY_PROVIDERS.map((id, i) => [id, i]));
+    const ordered = [...eligible].sort((a, b) => {
+      const pa = perf[a];
+      const pb = perf[b];
+      const sa = pa && pa.hits > 0 ? pa.ewmaMs + pa.misses * 350 : 99999;
+      const sb = pb && pb.hits > 0 ? pb.ewmaMs + pb.misses * 350 : 99999;
+      if (sa !== sb) return sa - sb;
+      const ia = priorityIdx.has(a) ? priorityIdx.get(a) : 999;
+      const ib = priorityIdx.has(b) ? priorityIdx.get(b) : 999;
+      return ia - ib;
+    });
     return ordered.length ? ordered : ['brellor'];
   }, []);
 
@@ -145,22 +201,26 @@ export default function App() {
         season: target.season,
         episode: target.episode,
         targetTitle: target.title,
-        timeoutMs: 12000,
+        timeoutMs: 9000,
+        probeStreams: true,
       });
 
       if (playbackSessionRef.current !== sessionId) return [];
 
+      updateProviderPerf(data.results || []);
+
       const providerNames = new Map(providersRef.current.map((p) => [p.id, p.name]));
-      const incoming = [];
-      for (const res of data.results || []) {
-        for (const s of res.streams || []) {
-          incoming.push({
-            ...s,
-            providerId: res.providerId,
-            providerName: providerNames.get(res.providerId) || res.providerId,
-          });
-        }
-      }
+      const rawStreams =
+        Array.isArray(data.rankedStreams) && data.rankedStreams.length
+          ? data.rankedStreams
+          : (data.results || []).flatMap((res) =>
+              (res.streams || []).map((s) => ({ ...s, providerId: res.providerId }))
+            );
+
+      const incoming = rawStreams.map((s) => ({
+        ...s,
+        providerName: providerNames.get(s.providerId) || s.providerId,
+      }));
 
       incoming.sort((a, b) => scoreStreamForBrowser(b) - scoreStreamForBrowser(a));
 
@@ -237,17 +297,18 @@ export default function App() {
       }
 
       const queue = buildProviderQueue(target.mediaType);
-      const firstBatch = queue.slice(0, 4);
-      const rest = queue.slice(4);
+      const firstBatch = queue.slice(0, 5);
+      const rest = queue.slice(5);
       setRemainingBatchProviders(rest);
 
       const found = await scanBatch(firstBatch, target, sessionId, true);
       if (playbackSessionRef.current !== sessionId) return;
 
-      if (!found.length && rest.length && selectedProviderRef.current === 'auto') {
+      const hasVerifiedHealthy = found.some((s) => s.probeOk === true);
+      if ((!found.length || !hasVerifiedHealthy) && rest.length && selectedProviderRef.current === 'auto') {
         const secondBatch = rest.slice(0, 6);
         setRemainingBatchProviders(rest.slice(6));
-        await scanBatch(secondBatch, target, sessionId, true);
+        await scanBatch(secondBatch, target, sessionId, found.length === 0);
       }
     },
     [buildProviderQueue, scanBatch]

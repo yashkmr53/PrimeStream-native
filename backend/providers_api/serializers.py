@@ -17,6 +17,7 @@ class TestRunRequestSerializer(serializers.Serializer):
     tmdbApiKey = serializers.CharField(required=False, allow_blank=True, default='')
     settingsByProvider = serializers.DictField(required=False, default=dict)
     timeoutMs = serializers.IntegerField(required=False, min_value=3000, max_value=60000, default=25000)
+    probeStreams = serializers.BooleanField(required=False, default=False)
 
 
 class ProbeRequestSerializer(serializers.Serializer):
