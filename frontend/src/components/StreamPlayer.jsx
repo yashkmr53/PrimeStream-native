@@ -113,6 +113,9 @@ export default function StreamPlayer({
   streamError,
   onLoadMoreSources,
   hasMoreSources,
+  pipMode = null,
+  onEnterPip,
+  onRestoreFromPip,
   onClose,
 }) {
   const overlayRef = useRef(null);
@@ -488,22 +491,42 @@ export default function StreamPlayer({
     }
   }, [activeSubKey, allSubTracks]);
 
+  const pipModeRef = useRef(pipMode);
+  pipModeRef.current = pipMode;
+
   useEffect(() => {
-    function onPipChange() {
-      setIsPip(document.pictureInPictureElement === videoRef.current);
+    function onEnterPipEvent() {
+      setIsPip(true);
+      const video = videoRef.current;
+      if (video && video.paused) {
+        video.play().catch(() => {});
+      }
+    }
+    function onLeavePipEvent() {
+      setIsPip(false);
+      if (pipModeRef.current === 'native') {
+        setTimeout(() => {
+          const video = videoRef.current;
+          if (video && !video.paused) {
+            onRestoreFromPip?.();
+          } else {
+            onClose?.();
+          }
+        }, 90);
+      }
     }
     function onFsChange() {
       setIsFullscreen(Boolean(document.fullscreenElement));
     }
-    document.addEventListener('enterpictureinpicture', onPipChange);
-    document.addEventListener('leavepictureinpicture', onPipChange);
+    document.addEventListener('enterpictureinpicture', onEnterPipEvent);
+    document.addEventListener('leavepictureinpicture', onLeavePipEvent);
     document.addEventListener('fullscreenchange', onFsChange);
     return () => {
-      document.removeEventListener('enterpictureinpicture', onPipChange);
-      document.removeEventListener('leavepictureinpicture', onPipChange);
+      document.removeEventListener('enterpictureinpicture', onEnterPipEvent);
+      document.removeEventListener('leavepictureinpicture', onLeavePipEvent);
       document.removeEventListener('fullscreenchange', onFsChange);
     };
-  }, []);
+  }, [onClose, onRestoreFromPip]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -560,21 +583,54 @@ export default function StreamPlayer({
   }, [togglePlay, seekBy, toggleFullscreen, onClose]);
 
   async function togglePip() {
+    setOpenMenu(null);
+    if (pipMode === 'mini') {
+      onRestoreFromPip?.();
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
+    const wasPlaying = !video.paused;
+
+    if (document.fullscreenElement) {
+      await document.exitFullscreen?.().catch(() => {});
+    }
+
     try {
-      if (document.pictureInPictureElement) {
+      if (document.pictureInPictureElement === video) {
         await document.exitPictureInPicture();
-      } else if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
+        if (wasPlaying && video.paused) video.play().catch(() => {});
+        return;
+      }
+      if (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function') {
         await video.requestPictureInPicture();
-      } else if (typeof video.webkitSetPresentationMode === 'function') {
-        const nextMode =
-          video.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
-        video.webkitSetPresentationMode(nextMode);
+        if (wasPlaying || video.paused) {
+          video.play().catch(() => {});
+          setTimeout(() => {
+            if (wasPlaying && videoRef.current?.paused) {
+              videoRef.current.play().catch(() => {});
+            }
+          }, 90);
+        }
+        setIsPip(true);
+        onEnterPip?.('native');
+        return;
+      }
+      if (typeof video.webkitSetPresentationMode === 'function') {
+        video.webkitSetPresentationMode('picture-in-picture');
+        if (wasPlaying) video.play().catch(() => {});
+        setIsPip(true);
+        onEnterPip?.('native');
+        return;
       }
     } catch {
-      // Ignore PiP rejection
+      // Fall back to in-app floating Mini-PiP below
     }
+
+    if (wasPlaying && video.paused) {
+      video.play().catch(() => {});
+    }
+    onEnterPip?.('mini');
   }
 
   function handleSubtitleUpload(e) {
@@ -875,7 +931,8 @@ export default function StreamPlayer({
   }
 
   function handleStagePointerDown(e) {
-    if (!viewportInfo.isMobile || isFetchingInitial) return;
+    if (pipMode || isFetchingInitial) return;
+    if (!viewportInfo.isMobile && e.pointerType === 'mouse') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (
       e.target?.closest?.(
@@ -1042,7 +1099,32 @@ export default function StreamPlayer({
     if (!g || g.pointerId !== e.pointerId) return;
     gestureRef.current = null;
     if (scrubPreview) setScrubPreview(null);
-    if (gestureMeter) setGestureMeter(null);
+    if (gestureMeter) scheduleMeterHide(600);
+  }
+
+  function handleStageWheel(e) {
+    if (pipMode || isFetchingInitial) return;
+    const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (!rawDelta) return;
+    const stepSign = rawDelta < 0 ? 1 : -1;
+    const { rx } = toStageVisualCoords(e.clientX, e.clientY);
+
+    if (rx < 0.5) {
+      const nextBrightness = Math.max(0.2, Math.min(1.4, brightness + stepSign * 0.06));
+      setBrightness(nextBrightness);
+      const pct = Math.round(((nextBrightness - 0.2) / 1.2) * 100);
+      showGestureMeter('brightness', pct, 1500);
+    } else {
+      const curVol = muted ? 0 : volume;
+      const nextVol = Math.max(0, Math.min(1, curVol + stepSign * 0.05));
+      setVolume(nextVol);
+      setMuted(nextVol === 0);
+      if (videoRef.current) {
+        videoRef.current.volume = nextVol;
+        videoRef.current.muted = nextVol === 0;
+      }
+      showGestureMeter('volume', Math.round(nextVol * 100), 1500);
+    }
   }
 
   const allFlagged =
@@ -1063,63 +1145,88 @@ export default function StreamPlayer({
     []
   );
 
+  const useForceLandscape = !pipMode && forceLandscape;
+  const stageClass = [
+    'pv-player-overlay',
+    viewportInfo.isMobile ? 'mobile-player' : '',
+    useForceLandscape ? 'force-landscape' : '',
+    pipMode === 'native' ? 'pip-hidden' : '',
+    pipMode === 'mini' ? 'mini-pip mac-glass' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <div
       ref={overlayRef}
-      className={`pv-player-overlay ${viewportInfo.isMobile ? 'mobile-player' : ''} ${
-        forceLandscape ? 'force-landscape' : ''
-      }`}
+      className={stageClass}
       role="dialog"
       aria-label={`Playing ${title}`}
       onMouseMove={() => {
-        if (!viewportInfo.isMobile) bumpHud();
+        if (!viewportInfo.isMobile && !pipMode) bumpHud();
       }}
       onPointerDown={(e) => {
-        if (viewportInfo.isMobile || e.pointerType !== 'mouse') {
+        if (!pipMode && (viewportInfo.isMobile || e.pointerType !== 'mouse')) {
           handleOverlaySwipeStart(e.clientX, e.clientY, e.target);
         }
       }}
       onPointerUp={(e) => {
-        if (viewportInfo.isMobile || e.pointerType !== 'mouse') {
+        if (!pipMode && (viewportInfo.isMobile || e.pointerType !== 'mouse')) {
           handleOverlaySwipeEnd(e.clientX, e.clientY);
         }
       }}
     >
-      <div className={`pv-player-topbar ${hudVisible || showPlayerLoader ? 'visible' : 'auto-hide'}`}>
-        <div className="pv-player-left">
-          <button type="button" className="pv-glass-btn" onClick={onClose}>
-            <ArrowLeftIcon size={15} />
-            <span>Back</span>
-          </button>
-          {subtitle && (
-            <div className="pv-player-identity">
-              <div className="pv-player-subtitle">{subtitle}</div>
-            </div>
-          )}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {!viewportInfo.isMobile &&
-            !isFetchingInitial &&
-            activeStream &&
-            !unavailableMap[activeIndex] && (
-              <div className="pv-glass-pill">
-                {currentMeta?.qualityLabel || 'Auto'} • {currentMeta?.languageLabel || 'Original'} •{' '}
-                {activeStream.providerName || activeStream.providerId}
+      {!pipMode && (
+        <div className={`pv-player-topbar ${hudVisible || showPlayerLoader ? 'visible' : 'auto-hide'}`}>
+          <div className="pv-player-left">
+            <button type="button" className="pv-glass-btn" onClick={onClose}>
+              <ArrowLeftIcon size={15} />
+              <span>Back</span>
+            </button>
+            {subtitle && (
+              <div className="pv-player-identity">
+                <div className="pv-player-subtitle">{subtitle}</div>
               </div>
             )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {!viewportInfo.isMobile &&
+              !isFetchingInitial &&
+              activeStream &&
+              !unavailableMap[activeIndex] && (
+                <div className="pv-glass-pill">
+                  {currentMeta?.qualityLabel || 'Auto'} • {currentMeta?.languageLabel || 'Original'} •{' '}
+                  {activeStream.providerName || activeStream.providerId}
+                </div>
+              )}
+          </div>
         </div>
-      </div>
+      )}
 
       <div
         ref={stageRef}
         className="pv-player-stage"
         onClick={() => {
-          if (!viewportInfo.isMobile && !isFetchingInitial) togglePlay();
+          if (pipMode === 'mini') {
+            onRestoreFromPip?.();
+            return;
+          }
+          if (viewportInfo.isMobile || isFetchingInitial) return;
+          if (openMenu) {
+            setOpenMenu(null);
+            return;
+          }
+          if (!hudVisible) {
+            bumpHud();
+            return;
+          }
+          togglePlay();
         }}
         onDoubleClick={() => {
-          if (!viewportInfo.isMobile) toggleFullscreen();
+          if (!viewportInfo.isMobile && !pipMode) toggleFullscreen();
         }}
+        onWheel={handleStageWheel}
         onPointerDown={handleStagePointerDown}
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
@@ -1194,7 +1301,7 @@ export default function StreamPlayer({
           ))}
         </video>
 
-        {!showPlayerLoader && activeStream && !allFlagged && (
+        {!pipMode && !showPlayerLoader && activeStream && !allFlagged && (
           <div
             className={`pv-mobile-center-controls ${hudVisible ? 'visible' : 'auto-hide'}`}
             onClick={(e) => e.stopPropagation()}
@@ -1211,7 +1318,42 @@ export default function StreamPlayer({
           </div>
         )}
 
-        {viewportInfo.isMobile && tapSeekFeedback && (
+        {pipMode === 'mini' && (
+          <div
+            className="pv-mini-pip-controls"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="pv-mini-pip-btn"
+              onClick={togglePlay}
+              aria-label={playing ? 'Pause' : 'Play'}
+            >
+              {playing ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
+            </button>
+            <button
+              type="button"
+              className="pv-mini-pip-btn"
+              onClick={() => onRestoreFromPip?.()}
+              aria-label="Expand player"
+              title="Expand"
+            >
+              <FullscreenIcon size={13} />
+            </button>
+            <button
+              type="button"
+              className="pv-mini-pip-btn"
+              onClick={onClose}
+              aria-label="Close player"
+              title="Close"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {!pipMode && viewportInfo.isMobile && tapSeekFeedback && (
           <div
             key={tapSeekFeedback.key}
             className={`pv-doubletap-ripple ${tapSeekFeedback.side}`}
@@ -1226,7 +1368,7 @@ export default function StreamPlayer({
           </div>
         )}
 
-        {viewportInfo.isMobile && scrubPreview && duration > 0 && (
+        {!pipMode && viewportInfo.isMobile && scrubPreview && duration > 0 && (
           <div className="pv-scrub-overlay mac-glass" aria-live="polite">
             {hoverThumbUrl && (
               <img src={hoverThumbUrl} alt="" className="pv-scrub-thumb" />
@@ -1248,7 +1390,7 @@ export default function StreamPlayer({
           </div>
         )}
 
-        {viewportInfo.isMobile && gestureMeter && (
+        {!pipMode && gestureMeter && (
           <div
             className={`pv-gesture-meter mac-glass ${gestureMeter.type} ${
               gestureMeter.hiding ? 'hiding' : ''
@@ -1539,7 +1681,7 @@ export default function StreamPlayer({
         </div>
       )}
 
-      {!isFetchingInitial && (
+      {!pipMode && !isFetchingInitial && (
         <div
           className={`pv-player-hud ${hudVisible ? 'visible' : 'auto-hide'}`}
           onClick={(e) => e.stopPropagation()}
@@ -1778,7 +1920,7 @@ export default function StreamPlayer({
 
               <button
                 type="button"
-                className={`pv-ctrl-btn pv-mobile-hide-ctrl ${isPip ? 'active' : ''}`}
+                className={`pv-ctrl-btn ${isPip || pipMode ? 'active' : ''}`}
                 onClick={togglePip}
                 aria-label="Picture in Picture"
                 title="Picture in Picture"

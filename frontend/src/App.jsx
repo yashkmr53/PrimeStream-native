@@ -153,6 +153,7 @@ export default function App() {
   const searchInputRef = useRef(null);
 
   const [playerTarget, setPlayerTarget] = useState(null);
+  const [pipMode, setPipMode] = useState(null); // null | 'native' | 'mini'
   const [playerEpisodes, setPlayerEpisodes] = useState([]);
   const [streams, setStreams] = useState([]);
   const [activeStreamIndex, setActiveStreamIndex] = useState(0);
@@ -164,9 +165,11 @@ export default function App() {
   const providersRef = useRef([]);
   const selectedProviderRef = useRef('auto');
   const selectedTitleRef = useRef(null);
+  const pipModeRef = useRef(null);
   providersRef.current = providers;
   selectedProviderRef.current = selectedProvider;
   selectedTitleRef.current = selectedTitle;
+  pipModeRef.current = pipMode;
 
   const buildProviderQueue = useCallback((mediaType) => {
     const sel = selectedProviderRef.current;
@@ -247,6 +250,10 @@ export default function App() {
 
   const startPlayback = useCallback(
     async (target, skipUrlPush = false) => {
+      if (document.pictureInPictureElement) {
+        document.exitPictureInPicture?.().catch(() => {});
+      }
+      setPipMode(null);
       const sessionId = ++playbackSessionRef.current;
       setPlayerTarget(target);
       setStreams([]);
@@ -337,7 +344,7 @@ export default function App() {
     }
 
     if (url.type && url.id) {
-      if (!url.watch) {
+      if (!url.watch && !pipModeRef.current) {
         playbackSessionRef.current += 1;
         setPlayerTarget(null);
         setStreams([]);
@@ -382,10 +389,12 @@ export default function App() {
       }
     } else {
       setSelectedTitle(null);
-      playbackSessionRef.current += 1;
-      setPlayerTarget(null);
-      setStreams([]);
-      setLoadingStreams(false);
+      if (!pipModeRef.current) {
+        playbackSessionRef.current += 1;
+        setPlayerTarget(null);
+        setStreams([]);
+        setLoadingStreams(false);
+      }
     }
   }, [startPlayback]);
 
@@ -475,8 +484,12 @@ export default function App() {
   }
 
   function handleClosePlayer() {
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture?.().catch(() => {});
+    }
     playbackSessionRef.current += 1;
     const target = playerTarget;
+    setPipMode(null);
     setPlayerTarget(null);
     setStreams([]);
     setLoadingStreams(false);
@@ -494,13 +507,46 @@ export default function App() {
     }
   }
 
+  function handleEnterPip(kind = 'native') {
+    setPipMode(kind);
+    if (selectedTitle) {
+      writeUrlState(
+        {
+          q: hasSearched ? submittedQuery : '',
+          type: selectedTitle.mediaType,
+          id: selectedTitle.id,
+        },
+        true
+      );
+    } else {
+      writeUrlState({ q: hasSearched ? submittedQuery : '' }, true);
+    }
+  }
+
+  function handleRestoreFromPip() {
+    if (!playerTarget) return;
+    setPipMode(null);
+    writeUrlState({
+      q: hasSearched ? submittedQuery : '',
+      type: playerTarget.mediaType,
+      id: playerTarget.tmdbId,
+      watch: true,
+      s: playerTarget.season || 1,
+      e: playerTarget.episode || 1,
+    });
+  }
+
   function handleBackFromDetail() {
     setSelectedTitle(null);
     writeUrlState({ q: hasSearched ? submittedQuery : '' });
   }
 
   function handleGoHome() {
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture?.().catch(() => {});
+    }
     playbackSessionRef.current += 1;
+    setPipMode(null);
     setPlayerTarget(null);
     setStreams([]);
     setLoadingStreams(false);
@@ -656,11 +702,14 @@ export default function App() {
           streamError={streamError}
           onLoadMoreSources={handleLoadMoreSources}
           hasMoreSources={remainingBatchProviders.length > 0}
+          pipMode={pipMode}
+          onEnterPip={handleEnterPip}
+          onRestoreFromPip={handleRestoreFromPip}
           onClose={handleClosePlayer}
         />
       )}
 
-      {!playerTarget && (
+      {(!playerTarget || Boolean(pipMode)) && (
         <MobileBottomNav activeTab={activeBottomTab} onSelectTab={handleBottomNavSelect} />
       )}
     </div>

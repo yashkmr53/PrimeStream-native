@@ -4,6 +4,8 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
   const iframeRef = useRef(null);
   const revealedRef = useRef(false);
   const connectedRef = useRef(false);
+  const durationRef = useRef(0);
+  const loopingRef = useRef(false);
 
   const sendCommand = (func, args = []) => {
     const win = iframeRef.current?.contentWindow;
@@ -17,6 +19,8 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
   useEffect(() => {
     revealedRef.current = false;
     connectedRef.current = false;
+    durationRef.current = 0;
+    loopingRef.current = false;
     onReadyChange?.(false);
   }, [trailerKey, onReadyChange]);
 
@@ -27,12 +31,16 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
   useEffect(() => {
     let revealTimer = null;
     let handshakeTimer = null;
+    let loopDelayTimer = null;
     let attempts = 0;
 
     function reveal() {
-      if (revealedRef.current) return;
+      if (revealedRef.current || loopingRef.current) return;
       revealedRef.current = true;
-      if (revealTimer) clearTimeout(revealTimer);
+      if (revealTimer) {
+        clearTimeout(revealTimer);
+        revealTimer = null;
+      }
       onReadyChange?.(true);
     }
 
@@ -47,7 +55,27 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
       sendCommand('playVideo');
     }
 
-    // Retry YouTube widget handshake on slower mobile networks until messages arrive
+    function scheduleDelayedRepeat() {
+      if (loopingRef.current) return;
+      loopingRef.current = true;
+      revealedRef.current = false;
+      if (revealTimer) {
+        clearTimeout(revealTimer);
+        revealTimer = null;
+      }
+      // Immediately show crisp backdrop so YouTube's replay button never appears
+      onReadyChange?.(false);
+      sendCommand('pauseVideo');
+
+      loopDelayTimer = setTimeout(() => {
+        loopDelayTimer = null;
+        loopingRef.current = false;
+        sendCommand('seekTo', [0, true]);
+        if (muted) sendCommand('mute');
+        sendCommand('playVideo');
+      }, 2200);
+    }
+
     handshakeTimer = setInterval(() => {
       if (connectedRef.current || attempts >= 12) {
         clearInterval(handshakeTimer);
@@ -58,9 +86,8 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
       nudgePlayback();
     }, 350);
 
-    // If mobile browser OS paused un-interacted autoplay, kick playback on first user touch/scroll
     function onFirstGesture() {
-      if (!revealedRef.current) {
+      if (!revealedRef.current && !loopingRef.current) {
         nudgePlayback();
       }
     }
@@ -79,6 +106,10 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
         return;
       }
 
+      if (msg?.event === 'infoDelivery' && typeof msg?.info?.duration === 'number' && msg.info.duration > 5) {
+        durationRef.current = msg.info.duration;
+      }
+
       const playerState =
         msg?.event === 'onStateChange'
           ? msg.info
@@ -91,18 +122,36 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
           ? msg.info.currentTime
           : null;
 
+      if (loopingRef.current) {
+        if (playerState === 1 && curTime !== null && curTime < 3) {
+          sendCommand('pauseVideo');
+        }
+        return;
+      }
+
+      if (
+        durationRef.current > 8 &&
+        curTime !== null &&
+        curTime >= durationRef.current - 1.6
+      ) {
+        scheduleDelayedRepeat();
+        return;
+      }
+
+      if (playerState === 0) {
+        scheduleDelayedRepeat();
+        return;
+      }
+
       if (msg?.event === 'onReady' || playerState === -1 || playerState === 2 || playerState === 5) {
         if (muted) sendCommand('mute');
         sendCommand('playVideo');
       }
 
-      if (curTime !== null && curTime >= 3.0) {
+      if (curTime !== null && curTime >= 3.0 && curTime < Math.max(4, durationRef.current - 2)) {
         reveal();
       } else if (playerState === 1 && !revealedRef.current && !revealTimer) {
         revealTimer = setTimeout(reveal, 3400);
-      } else if (playerState === 0) {
-        sendCommand('seekTo', [0, true]);
-        sendCommand('playVideo');
       }
     }
 
@@ -113,6 +162,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
       window.removeEventListener('pointerdown', onFirstGesture);
       if (revealTimer) clearTimeout(revealTimer);
       if (handshakeTimer) clearInterval(handshakeTimer);
+      if (loopDelayTimer) clearTimeout(loopDelayTimer);
     };
   }, [trailerKey, muted, onReadyChange]);
 

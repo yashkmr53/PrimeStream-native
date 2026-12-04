@@ -2248,6 +2248,65 @@ select:focus-visible {
   color: #e2e8f0;
 }
 
+.pv-player-overlay.pip-hidden {
+  position: fixed;
+  inset: auto;
+  right: 0;
+  bottom: 0;
+  width: 2px;
+  height: 2px;
+  opacity: 0.001;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.pv-player-overlay.mini-pip {
+  position: fixed;
+  inset: auto;
+  right: 16px;
+  bottom: 20px;
+  width: min(290px, 44vw);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  z-index: 95;
+  overflow: hidden;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
+}
+
+.pv-mini-pip-controls {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pv-mini-pip-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(11, 17, 24, 0.72);
+  color: #fff;
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+@media (max-width: 639px) {
+  .pv-player-overlay.mini-pip {
+    width: 178px;
+    right: 12px;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+  }
+}
+
 @media (max-width: 900px) and (pointer: coarse) {
   .pv-episodes-ctrl-btn {
     display: none;
