@@ -557,7 +557,14 @@ export default function StreamPlayer({
         });
       }
     }
-    return list;
+    const priorityWeight = (item) => {
+      const iso = (item.iso2 || '').toLowerCase();
+      const lbl = item.label.toLowerCase();
+      if (iso === 'en' || lbl === 'english') return 0;
+      if (iso === 'hi' || lbl === 'hindi') return 1;
+      return item.isNative ? 2 : 3;
+    };
+    return list.sort((a, b) => priorityWeight(a) - priorityWeight(b));
   }, [allSubTracks]);
 
   const filteredCaptionOptions = useMemo(() => {
@@ -1974,7 +1981,7 @@ export default function StreamPlayer({
             )}
             {!loadingOpenSubs && !allSubTracks.length && (
               <div className="pv-player-subtitle" style={{ padding: '6px 10px' }}>
-                No subtitles available for this stream
+                Not available
               </div>
             )}
             {filteredCaptionOptions.map((opt) => {
