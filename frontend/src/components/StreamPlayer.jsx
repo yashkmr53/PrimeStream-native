@@ -1361,9 +1361,11 @@ export default function StreamPlayer({
 
   function handleStageWheel(e) {
     if (pipMode || isFetchingInitial) return;
-    const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-    if (!rawDelta) return;
-    const stepSign = rawDelta < 0 ? 1 : -1;
+    // Ignore horizontal or predominantly horizontal trackpad swipes (e.g. browser back/forward)
+    const absX = Math.abs(e.deltaX);
+    const absY = Math.abs(e.deltaY);
+    if (absY < 4 || absX >= absY * 0.75) return;
+    const stepSign = e.deltaY < 0 ? 1 : -1;
     const { rx } = toStageVisualCoords(e.clientX, e.clientY);
 
     if (rx < 0.5) {
