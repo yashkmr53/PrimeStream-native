@@ -74,6 +74,8 @@ NUVIO_PLUGIN_DIR = os.environ.get('NUVIO_PLUGIN_DIR', '').strip()
 
 USE_X_FORWARDED_HOST = True
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin-allow-popups'
 CSRF_TRUSTED_ORIGINS = _env_list(
     'CSRF_TRUSTED_ORIGINS',
     [f'https://{_render_host}'] if _render_host else [],

@@ -208,6 +208,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
       className="atv-hero-trailer"
       src={src}
       title={`${title} trailer`}
+      referrerPolicy="strict-origin-when-cross-origin"
       allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
       tabIndex={-1}
       onLoad={() => {
