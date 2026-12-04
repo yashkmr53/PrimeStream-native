@@ -15,11 +15,19 @@ export default function HeroCarousel({
   const [paused, setPaused] = useState(false);
   const [trailerMuted, setTrailerMuted] = useState(true);
   const [readyTrailerKey, setReadyTrailerKey] = useState(null);
+  const [trailerMountArmed, setTrailerMountArmed] = useState(false);
   const [brokenIds, setBrokenIds] = useState(() => new Set());
   const touchStartX = useRef(null);
 
   useEffect(() => {
     setReadyTrailerKey(null);
+    if (pausedExternal) {
+      setTrailerMountArmed(false);
+      return undefined;
+    }
+    setTrailerMountArmed(false);
+    const t = setTimeout(() => setTrailerMountArmed(true), 450);
+    return () => clearTimeout(t);
   }, [activeIndex, pausedExternal]);
 
   useEffect(() => {
@@ -79,7 +87,7 @@ export default function HeroCarousel({
               }`}
               aria-hidden={!isActive}
             >
-              {isActive && !pausedExternal && item.trailerKey && (
+              {isActive && trailerMountArmed && !pausedExternal && item.trailerKey && (
                 <CleanTrailer
                   trailerKey={item.trailerKey}
                   title={item.title}

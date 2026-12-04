@@ -38,6 +38,9 @@ public class MainActivity extends BridgeActivity {
 
         configureDisplayCutoutAndEdgeToEdge();
         installInsetsCssBridge();
+        if (bridge != null && bridge.getWebView() != null) {
+            bridge.getWebView().setOverScrollMode(View.OVER_SCROLL_NEVER);
+        }
     }
 
     @Override
@@ -102,10 +105,11 @@ public class MainActivity extends BridgeActivity {
     private void installInsetsCssBridge() {
         View decor = getWindow().getDecorView();
         ViewCompat.setOnApplyWindowInsetsListener(decor, (v, insets) -> {
-            v.setPadding(0, 0, 0, 0);
+            if (v.getPaddingTop() != 0 || v.getPaddingBottom() != 0 || v.getPaddingLeft() != 0 || v.getPaddingRight() != 0) {
+                v.setPadding(0, 0, 0, 0);
+            }
             if (immersiveActive) {
                 injectSafeAreaVars(0, 0, 0, 0);
-                applySystemBarsVisibility(true);
                 return insets;
             }
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());

@@ -13,12 +13,57 @@ export function fetchHealth() {
   return requestJson('/api/health/');
 }
 
-export function fetchProviders() {
-  return requestJson('/api/providers/');
+const HOME_CACHE_KEY = 'primestream:home-feed:v1';
+const PROVIDERS_CACHE_KEY = 'primestream:providers:v1';
+
+export function getCachedHomeFeed() {
+  try {
+    const raw = localStorage.getItem(HOME_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.featured) && Array.isArray(parsed.shelves)) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
 }
 
-export function fetchHomeFeed() {
-  return requestJson('/api/tmdb/home/');
+export function getCachedProviders() {
+  try {
+    const raw = localStorage.getItem(PROVIDERS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length) return parsed;
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+export async function fetchProviders() {
+  const data = await requestJson('/api/providers/');
+  try {
+    if (Array.isArray(data?.providers) && data.providers.length) {
+      localStorage.setItem(PROVIDERS_CACHE_KEY, JSON.stringify(data.providers));
+    }
+  } catch {
+    // Ignore quota errors
+  }
+  return data;
+}
+
+export async function fetchHomeFeed() {
+  const data = await requestJson('/api/tmdb/home/');
+  try {
+    if (Array.isArray(data?.featured) || Array.isArray(data?.shelves)) {
+      localStorage.setItem(HOME_CACHE_KEY, JSON.stringify(data));
+    }
+  } catch {
+    // Ignore quota errors
+  }
+  return data;
 }
 
 export function searchTmdb(query, apiKey = '') {

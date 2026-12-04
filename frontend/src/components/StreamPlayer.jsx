@@ -338,6 +338,10 @@ export default function StreamPlayer({
   const preFsZoomRef = useRef(null);
   const wasDomFsRef = useRef(false);
   const [hudVisible, setHudVisible] = useState(true);
+  const hudVisibleRef = useRef(true);
+  hudVisibleRef.current = hudVisible;
+  const lastUiTimeSyncRef = useRef(0);
+  const lastBufferedPctRef = useRef(0);
   const [viewportInfo, setViewportInfo] = useState(() => {
     if (typeof window === 'undefined') return { isMobile: false, isPortrait: false };
     const w = window.innerWidth;
@@ -368,6 +372,8 @@ export default function StreamPlayer({
 
   const [openMenu, setOpenMenu] = useState(null);
   const [activeSubKey, setActiveSubKey] = useState('off');
+  const activeSubKeyRef = useRef('off');
+  activeSubKeyRef.current = activeSubKey;
   const [openSubtitles, setOpenSubtitles] = useState([]);
   const [loadingOpenSubs, setLoadingOpenSubs] = useState(false);
   const [subSearchQuery, setSubSearchQuery] = useState('');
@@ -815,6 +821,19 @@ export default function StreamPlayer({
   }, [activeStream]);
 
   const bumpHud = useCallback(() => {
+    const v = videoRef.current;
+    if (v) {
+      if (Number.isFinite(v.currentTime)) {
+        lastUiTimeSyncRef.current = performance.now();
+        setCurrentTime(v.currentTime);
+      }
+      if (v.buffered?.length && v.duration > 0) {
+        const end = v.buffered.end(v.buffered.length - 1);
+        const pct = Math.min(100, (end / v.duration) * 100);
+        lastBufferedPctRef.current = pct;
+        setBufferedPct(pct);
+      }
+    }
     setHudVisible(true);
     if (hideHudTimerRef.current) clearTimeout(hideHudTimerRef.current);
     hideHudTimerRef.current = setTimeout(() => {
@@ -1925,17 +1944,33 @@ export default function StreamPlayer({
             const v = e.currentTarget;
             const prevT = lastTimeUpdateRef.current;
             lastTimeUpdateRef.current = v.currentTime;
-            setCurrentTime(v.currentTime);
+            currentTimeRef.current = v.currentTime;
             flushProgress(false);
+
+            const nowPerf = performance.now();
+            const needSubSync = activeSubKeyRef.current !== 'off';
+            const minInterval = needSubSync ? 140 : 280;
+            if (
+              (needSubSync || hudVisibleRef.current) &&
+              nowPerf - lastUiTimeSyncRef.current >= minInterval
+            ) {
+              lastUiTimeSyncRef.current = nowPerf;
+              setCurrentTime(v.currentTime);
+            }
+
             if (
               (!videoReadyRef.current || videoBufferingRef.current) &&
               (hasBufferedAhead(v) || (!v.paused && v.currentTime > prevT + 0.05))
             ) {
               markVideoPlayable(v);
             }
-            if (v.buffered?.length && v.duration > 0) {
+            if (hudVisibleRef.current && v.buffered?.length && v.duration > 0) {
               const end = v.buffered.end(v.buffered.length - 1);
-              setBufferedPct(Math.min(100, (end / v.duration) * 100));
+              const pct = Math.min(100, (end / v.duration) * 100);
+              if (Math.abs(pct - lastBufferedPctRef.current) >= 0.8) {
+                lastBufferedPctRef.current = pct;
+                setBufferedPct(pct);
+              }
             }
           }}
           onProgress={(e) => {
@@ -1943,9 +1978,13 @@ export default function StreamPlayer({
             if (videoBufferingRef.current && hasBufferedAhead(v) && !v.paused) {
               markVideoPlayable(v);
             }
-            if (v.buffered?.length && v.duration > 0) {
+            if (hudVisibleRef.current && v.buffered?.length && v.duration > 0) {
               const end = v.buffered.end(v.buffered.length - 1);
-              setBufferedPct(Math.min(100, (end / v.duration) * 100));
+              const pct = Math.min(100, (end / v.duration) * 100);
+              if (Math.abs(pct - lastBufferedPctRef.current) >= 0.8) {
+                lastBufferedPctRef.current = pct;
+                setBufferedPct(pct);
+              }
             }
           }}
           onLoadedMetadata={(e) => {

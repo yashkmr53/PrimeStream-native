@@ -48,7 +48,18 @@ export default function TitleDetail({
   const [logoBroken, setLogoBroken] = useState(false);
   const [trailerMuted, setTrailerMuted] = useState(true);
   const [readyTrailerKey, setReadyTrailerKey] = useState(null);
+  const [trailerArmed, setTrailerArmed] = useState(false);
   const [brokenCastIds, setBrokenCastIds] = useState(() => new Set());
+
+  useEffect(() => {
+    if (trailerSuspended) {
+      setTrailerArmed(false);
+      return undefined;
+    }
+    setTrailerArmed(false);
+    const t = setTimeout(() => setTrailerArmed(true), 350);
+    return () => clearTimeout(t);
+  }, [normalizedId, item.mediaType, trailerSuspended]);
 
   useEffect(() => {
     setReadyTrailerKey(null);
@@ -156,7 +167,7 @@ export default function TitleDetail({
     <main className="pv-detail-page">
       <section className="pv-hero pv-detail-hero">
         <div className={`pv-detail-media ${trailerReady ? 'trailer-ready' : ''}`}>
-          {trailerKey && !trailerSuspended && (
+          {trailerKey && trailerArmed && !trailerSuspended && (
             <CleanTrailer
               trailerKey={trailerKey}
               title={info.title}

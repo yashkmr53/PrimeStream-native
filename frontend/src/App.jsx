@@ -5,6 +5,8 @@ import {
   fetchProviders,
   fetchTmdbDetails,
   fetchTmdbSeason,
+  getCachedHomeFeed,
+  getCachedProviders,
   runScraperTest,
   searchTmdb,
 } from './api';
@@ -179,11 +181,13 @@ function writeUrlState(next, replace = false) {
 }
 
 export default function App() {
-  const [providers, setProviders] = useState([]);
+  const [providers, setProviders] = useState(() => getCachedProviders() || []);
   const [selectedProvider, setSelectedProvider] = useState('auto');
 
-  const [homeFeed, setHomeFeed] = useState({ featured: [], shelves: [] });
-  const [homeLoading, setHomeLoading] = useState(true);
+  const [homeFeed, setHomeFeed] = useState(
+    () => getCachedHomeFeed() || { featured: [], shelves: [] }
+  );
+  const [homeLoading, setHomeLoading] = useState(() => !getCachedHomeFeed());
   const [homeError, setHomeError] = useState('');
 
   const [query, setQuery] = useState(() => readUrlState().q);
@@ -744,7 +748,7 @@ export default function App() {
       type: item.mediaType,
       id: item.id,
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
   }
 
   function handleToggleWatchLater(item) {
@@ -871,7 +875,7 @@ export default function App() {
     if (tab === 'search') {
       setSelectedTitle(null);
       setMobileSearchOpen(true);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo(0, 0);
       setTimeout(() => searchInputRef.current?.focus(), 70);
       return;
     }
@@ -882,7 +886,7 @@ export default function App() {
     setMobileSearchOpen(false);
     setHomeCategory(tab);
     writeUrlState({});
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
   }
 
   const activeBottomTab = hasSearched
@@ -923,9 +927,14 @@ export default function App() {
 
   const isNativeMobileApp = getPlatform() === 'capacitor';
   const hideDetailChrome = isNativeMobileApp && Boolean(selectedTitle);
+  const isPlayerFullActive = Boolean(playerTarget && !pipMode);
 
   return (
-    <div className={`pv-app ${hideDetailChrome ? 'pv-native-detail' : ''}`}>
+    <div
+      className={`pv-app ${isNativeMobileApp ? 'pv-native-shell' : ''} ${
+        hideDetailChrome ? 'pv-native-detail' : ''
+      } ${isPlayerFullActive ? 'pv-player-active' : ''}`}
+    >
       {!hideDetailChrome && (
         <Navbar
           query={query}
