@@ -76,10 +76,14 @@ USE_X_FORWARDED_HOST = True
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin-allow-popups'
-CSRF_TRUSTED_ORIGINS = _env_list(
-    'CSRF_TRUSTED_ORIGINS',
-    [f'https://{_render_host}'] if _render_host else [],
-)
+_native_origins = [
+    'https://localhost',
+    'capacitor://localhost',
+    'tauri://localhost',
+    'http://tauri.localhost',
+]
+_default_csrf_origins = ([f'https://{_render_host}'] if _render_host else []) + _native_origins
+CSRF_TRUSTED_ORIGINS = _env_list('CSRF_TRUSTED_ORIGINS', _default_csrf_origins)
 
 
 # Application definition

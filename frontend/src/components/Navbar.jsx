@@ -1,4 +1,5 @@
-import { ArrowLeftIcon, DownloadIcon, PlayIcon, SearchIcon } from './Icons';
+import { ArrowLeftIcon, DownloadIcon, PlayIcon, RotateIcon, SearchIcon } from './Icons';
+import { getPlatform } from '../apiConfig';
 
 export default function Navbar({
   query,
@@ -9,10 +10,13 @@ export default function Navbar({
   showHomePill,
   canInstall,
   onInstallApp,
+  onCheckUpdates,
+  checkingUpdates,
   searchInputRef,
   mobileSearchOpen,
   setMobileSearchOpen,
 }) {
+  const isNativeShell = getPlatform() !== 'web';
   return (
     <header className={`pv-nav ${mobileSearchOpen ? 'mobile-search-active' : ''}`}>
       <div className="pv-nav-left">
@@ -82,6 +86,21 @@ export default function Navbar({
         </form>
 
         <div className="pv-nav-icons">
+          {isNativeShell && onCheckUpdates && (
+            <button
+              type="button"
+              className="pv-glass-btn pv-glass-icon-btn"
+              onClick={onCheckUpdates}
+              disabled={checkingUpdates}
+              aria-label="Check for Updates"
+              title="Check for Updates"
+            >
+              <span className={checkingUpdates ? 'pv-spin-inline' : ''}>
+                <RotateIcon size={15} />
+              </span>
+            </button>
+          )}
+
           {canInstall && (
             <button
               type="button"

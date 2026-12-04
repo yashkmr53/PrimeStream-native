@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { fetchOpenSubtitles, translateTexts } from '../api';
+import { apiUrl } from '../apiConfig';
 import {
   ArrowLeftIcon,
   CaptionsIcon,
@@ -432,6 +433,17 @@ export default function StreamPlayer({
   }, []);
 
   useEffect(() => {
+    function handleBackEvent(e) {
+      if (openMenu) {
+        setOpenMenu(null);
+        e.preventDefault();
+      }
+    }
+    window.addEventListener('primestream:back', handleBackEvent);
+    return () => window.removeEventListener('primestream:back', handleBackEvent);
+  }, [openMenu]);
+
+  useEffect(() => {
     resumeAppliedRef.current = false;
     lastProgressFlushRef.current = 0;
     seamlessSeekRef.current = 0;
@@ -563,7 +575,7 @@ export default function StreamPlayer({
           label: meta.name,
           iso2: meta.iso2,
           badge: 'Embedded',
-          src: `/api/proxy/?${params.toString()}`,
+          src: apiUrl(`/api/proxy/?${params.toString()}`),
         };
       });
   }, [activeStream]);
@@ -602,7 +614,7 @@ export default function StreamPlayer({
         label: meta.name,
         iso2: meta.iso2,
         badge: s.badge || 'OpenSubtitles',
-        src: `/api/proxy/?${params.toString()}`,
+        src: apiUrl(`/api/proxy/?${params.toString()}`),
       };
     });
   }, [openSubtitles]);
@@ -770,7 +782,7 @@ export default function StreamPlayer({
     if (activeStream.headers && Object.keys(activeStream.headers).length) {
       params.set('headers', JSON.stringify(activeStream.headers));
     }
-    return `/api/proxy/?${params.toString()}`;
+    return apiUrl(`/api/proxy/?${params.toString()}`);
   }, [activeStream]);
 
   const bumpHud = useCallback(() => {
@@ -907,6 +919,11 @@ export default function StreamPlayer({
           markUnavailableAndAdvance(activeIndex, 'Stream error');
         }
       });
+    } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
+      // Native HLS playback for iOS / iPadOS WKWebView and Safari
+      video.src = playbackUrl;
+      video.playbackRate = speed;
+      video.play().catch(() => {});
     } else {
       video.src = playbackUrl;
       video.playbackRate = speed;

@@ -1,6 +1,8 @@
 from django.urls import path
 
 from .views import (
+    AppUpdateBundleView,
+    AppUpdateManifestView,
     HealthView,
     ProbeStreamView,
     ProviderListView,
@@ -17,6 +19,8 @@ from .views import (
 
 urlpatterns = [
     path('health/', HealthView.as_view(), name='health'),
+    path('app-update/', AppUpdateManifestView.as_view(), name='app-update-manifest'),
+    path('app-update/bundle.zip', AppUpdateBundleView.as_view(), name='app-update-bundle'),
     path('providers/', ProviderListView.as_view(), name='providers'),
     path('tmdb/home/', TmdbHomeView.as_view(), name='tmdb-home'),
     path('tmdb/search/', TmdbSearchView.as_view(), name='tmdb-search'),

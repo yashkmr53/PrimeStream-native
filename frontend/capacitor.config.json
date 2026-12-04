@@ -1,0 +1,13 @@
+{
+  "appId": "com.primestream.app",
+  "appName": "PrimeStream",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": false
+    }
+  }
+}

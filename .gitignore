@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!frontend/.env.native
 
 # Scrapers / providers (kept local, not pushed to GitHub)
 nuvio-plugin/
@@ -20,7 +21,17 @@ env/
 # Node & Vite build artifacts
 node_modules/
 frontend/dist/
+frontend/dist-native/
+backend/ota_bundles/
 frontend/.vite/
+
+# Cross-platform native build artifacts & signing keys
+frontend/android/app/build/
+frontend/android/.gradle/
+frontend/ios/App/Pods/
+frontend/src-tauri/target/
+*.key
+*.apk
 
 # OS & editor files
 .DS_Store

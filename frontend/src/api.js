@@ -1,10 +1,16 @@
+import { apiUrl } from './apiConfig';
+
 async function requestJson(url, options = {}) {
-  const res = await fetch(url, options);
+  const res = await fetch(apiUrl(url), options);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || data.detail || `Request failed (${res.status})`);
   }
   return data;
+}
+
+export function fetchHealth() {
+  return requestJson('/api/health/');
 }
 
 export function fetchProviders() {

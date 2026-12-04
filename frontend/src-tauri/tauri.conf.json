@@ -1,0 +1,51 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "PrimeStream",
+  "version": "0.1.0",
+  "identifier": "com.primestream.app",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build:native"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "PrimeStream",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 840,
+        "minHeight": 560,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "android": {
+      "debugApplicationIdSuffix": ".debug"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY0ODgyMkY0NThFNzQyNzcKUldSM1F1ZFk5Q0tJOU9IUUdSV2dRK0lXSDRFeUM3aTVOQ2plWm9ybTIvR0t0UjRZVDcxMkd5a1QK",
+      "endpoints": [
+        "https://github.com/yashkmr53/PrimeStream/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

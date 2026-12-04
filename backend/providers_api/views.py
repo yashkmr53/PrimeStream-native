@@ -302,7 +302,50 @@ class ProxyStreamView(APIView):
         return response
 
 
+OTA_BUNDLE_DIR = Path(settings.BASE_DIR) / 'ota_bundles'
 FRONTEND_DIST_DIR = Path(settings.BASE_DIR).parent / 'frontend' / 'dist'
+
+
+class AppUpdateManifestView(APIView):
+    """Return latest Capacitor OTA bundle manifest built by Dockerfile."""
+
+    def get(self, request):
+        manifest_file = OTA_BUNDLE_DIR / 'manifest.json'
+        bundle_file = OTA_BUNDLE_DIR / 'dist-native.zip'
+        if not manifest_file.is_file() or not bundle_file.is_file():
+            return Response(
+                {'error': 'No OTA bundle available'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        try:
+            manifest = json.loads(manifest_file.read_text(encoding='utf-8'))
+        except Exception as exc:
+            return Response(
+                {'error': f'Invalid OTA manifest: {exc}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response({
+            'version': manifest.get('version', ''),
+            'sha256': manifest.get('sha256', ''),
+            'built_at': manifest.get('built_at', ''),
+            'url': request.build_absolute_uri('/api/app-update/bundle.zip'),
+        })
+
+
+class AppUpdateBundleView(APIView):
+    """Stream zipped OTA bundle for Capacitor mobile auto-updates."""
+
+    def get(self, request):
+        bundle_file = OTA_BUNDLE_DIR / 'dist-native.zip'
+        if not bundle_file.is_file():
+            return Response(
+                {'error': 'No OTA bundle available'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        resp = FileResponse(open(bundle_file, 'rb'), content_type='application/zip')
+        resp['Cache-Control'] = 'no-cache'
+        resp['Access-Control-Allow-Origin'] = '*'
+        return resp
 
 
 def serve_frontend_spa(request, asset_path: str = ''):

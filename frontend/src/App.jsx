@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  fetchHealth,
   fetchHomeFeed,
   fetchProviders,
   fetchTmdbDetails,
@@ -14,6 +15,9 @@ import SearchResults from './components/SearchResults';
 import TitleDetail from './components/TitleDetail';
 import StreamPlayer from './components/StreamPlayer';
 import MobileBottomNav from './components/MobileBottomNav';
+import UpdateBanner from './components/UpdateBanner';
+import { getPlatform } from './apiConfig';
+import { checkForAppUpdate, notifyNativeAppReady } from './updater';
 import {
   getResumeTimeForItem,
   loadRecentWatched,
@@ -191,6 +195,11 @@ export default function App() {
 
   const [selectedTitle, setSelectedTitle] = useState(null);
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
+  const [serverWaking, setServerWaking] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [updateStatusMsg, setUpdateStatusMsg] = useState('');
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [homeCategory, setHomeCategory] = useState('home'); // 'home' | 'movies' | 'series'
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const searchInputRef = useRef(null);
@@ -213,12 +222,16 @@ export default function App() {
   const pipModeRef = useRef(null);
   const recentWatchedRef = useRef(recentWatched);
   const playerTargetRef = useRef(playerTarget);
+  const hasSearchedRef = useRef(hasSearched);
+  const mobileSearchOpenRef = useRef(mobileSearchOpen);
   providersRef.current = providers;
   selectedProviderRef.current = selectedProvider;
   selectedTitleRef.current = selectedTitle;
   pipModeRef.current = pipMode;
   recentWatchedRef.current = recentWatched;
   playerTargetRef.current = playerTarget;
+  hasSearchedRef.current = hasSearched;
+  mobileSearchOpenRef.current = mobileSearchOpen;
 
   const buildProviderQueue = useCallback((mediaType) => {
     const sel = selectedProviderRef.current;
@@ -499,21 +512,136 @@ export default function App() {
   }, [startPlayback]);
 
   useEffect(() => {
-    fetchProviders()
-      .then((data) => {
-        const list = data.providers || [];
-        providersRef.current = list;
-        setProviders(list);
-      })
-      .catch(() => {})
-      .finally(() => {
-        hydrateFromUrl();
-      });
+    let active = true;
+    let wakeRetryTimer = null;
+    let slowNoticeTimer = null;
+    let bootSettled = false;
 
-    fetchHomeFeed()
-      .then((data) => setHomeFeed({ featured: data.featured || [], shelves: data.shelves || [] }))
-      .catch((err) => setHomeError(err.message))
-      .finally(() => setHomeLoading(false));
+    const loadInitialData = () => {
+      const providersDone = fetchProviders()
+        .then((data) => {
+          if (!active) return;
+          const list = data.providers || [];
+          providersRef.current = list;
+          setProviders(list);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) hydrateFromUrl();
+        });
+
+      const homeDone = fetchHomeFeed()
+        .then((data) => {
+          if (!active) return;
+          setHomeError('');
+          setHomeFeed({ featured: data.featured || [], shelves: data.shelves || [] });
+        })
+        .catch((err) => {
+          if (active) setHomeError(err.message);
+        })
+        .finally(() => {
+          if (active) setHomeLoading(false);
+        });
+
+      return Promise.allSettled([providersDone, homeDone]);
+    };
+
+    const runHealthWakeLoop = async () => {
+      slowNoticeTimer = setTimeout(() => {
+        if (active && !bootSettled) setServerWaking(true);
+      }, 2500);
+
+      const delaysMs = [2000, 3000, 4500, 6500, 8000, 10000, 12000, 14000];
+      let attempt = 0;
+      let hadRetry = false;
+
+      while (active) {
+        try {
+          await fetchHealth();
+          bootSettled = true;
+          if (slowNoticeTimer) clearTimeout(slowNoticeTimer);
+          if (active) setServerWaking(false);
+          if (hadRetry && active) {
+            setHomeLoading(true);
+            loadInitialData();
+          }
+          break;
+        } catch {
+          if (attempt >= delaysMs.length) {
+            if (active) setServerWaking(false);
+            break;
+          }
+          hadRetry = true;
+          if (active) setServerWaking(true);
+          const waitMs = delaysMs[attempt++];
+          await new Promise((resolve) => {
+            wakeRetryTimer = setTimeout(resolve, waitMs);
+          });
+        }
+      }
+    };
+
+    loadInitialData();
+    runHealthWakeLoop();
+    notifyNativeAppReady();
+    checkForAppUpdate()
+      .then((res) => {
+        if (active && res?.updateAvailable) {
+          setUpdateInfo(res);
+        }
+      })
+      .catch(() => {});
+
+    let capBackHandle = null;
+    if (getPlatform() === 'capacitor') {
+      import('@capacitor/app')
+        .then(({ App: CapApp }) => {
+          if (!active) return;
+          capBackHandle = CapApp.addListener('backButton', () => {
+            const backEvt = new CustomEvent('primestream:back', { cancelable: true });
+            window.dispatchEvent(backEvt);
+            if (backEvt.defaultPrevented) return;
+
+            if (playerTargetRef.current && !pipModeRef.current) {
+              playbackSessionRef.current += 1;
+              setPlayerTarget(null);
+              setStreams([]);
+              setLoadingStreams(false);
+              if (selectedTitleRef.current) {
+                writeUrlState(
+                  {
+                    type: selectedTitleRef.current.mediaType,
+                    id: selectedTitleRef.current.id,
+                  },
+                  true
+                );
+              } else {
+                writeUrlState({}, true);
+              }
+              return;
+            }
+            if (selectedTitleRef.current) {
+              setSelectedTitle(null);
+              writeUrlState({}, true);
+              return;
+            }
+            if (mobileSearchOpenRef.current) {
+              setMobileSearchOpen(false);
+              return;
+            }
+            if (hasSearchedRef.current) {
+              setHasSearched(false);
+              setSearchResults([]);
+              setSubmittedQuery('');
+              setQuery('');
+              writeUrlState({}, true);
+              return;
+            }
+            CapApp.exitApp().catch(() => {});
+          });
+        })
+        .catch(() => {});
+    }
 
     function handlePopState() {
       hydrateFromUrl();
@@ -529,11 +657,54 @@ export default function App() {
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
     window.addEventListener('appinstalled', handleAppInstalled);
     return () => {
+      active = false;
+      if (slowNoticeTimer) clearTimeout(slowNoticeTimer);
+      if (wakeRetryTimer) clearTimeout(wakeRetryTimer);
+      if (capBackHandle && typeof capBackHandle.then === 'function') {
+        capBackHandle.then((h) => h?.remove?.()).catch(() => {});
+      }
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, [hydrateFromUrl]);
+
+  async function handleCheckUpdates() {
+    if (checkingUpdates) return;
+    setCheckingUpdates(true);
+    setUpdateStatusMsg('');
+    try {
+      const res = await checkForAppUpdate();
+      if (res?.updateAvailable) {
+        setUpdateInfo(res);
+        setUpdateStatusMsg('');
+      } else {
+        setUpdateStatusMsg(res?.message || 'Already up to date.');
+        setTimeout(() => setUpdateStatusMsg(''), 4000);
+      }
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }
+
+  async function handleApplyUpdate() {
+    if (!updateInfo?.applyUpdate || applyingUpdate) return;
+    const isPlayingVideo = Array.from(document.querySelectorAll('video')).some(
+      (v) => !v.paused && !v.ended && v.readyState > 2
+    );
+    if (isPlayingVideo || (playerTarget && !pipMode)) return;
+    setApplyingUpdate(true);
+    try {
+      await updateInfo.applyUpdate();
+    } catch {
+      setApplyingUpdate(false);
+    }
+  }
+
+  function handleDismissUpdate() {
+    setUpdateInfo(null);
+    setUpdateStatusMsg('');
+  }
 
   async function handleInstallApp() {
     if (!installPromptEvent) return;
@@ -765,10 +936,19 @@ export default function App() {
         showHomePill={hasSearched || Boolean(selectedTitle)}
         canInstall={Boolean(installPromptEvent)}
         onInstallApp={handleInstallApp}
+        onCheckUpdates={handleCheckUpdates}
+        checkingUpdates={checkingUpdates}
         searchInputRef={searchInputRef}
         mobileSearchOpen={mobileSearchOpen}
         setMobileSearchOpen={setMobileSearchOpen}
       />
+
+      {serverWaking && (
+        <div className="pv-coldstart-pill mac-glass" role="status" aria-live="polite">
+          <span className="pv-coldstart-dot" aria-hidden="true" />
+          <span>Waking up servers...</span>
+        </div>
+      )}
 
       {!hasSearched && !selectedTitle && (
         <main className="atv-home">
@@ -889,6 +1069,15 @@ export default function App() {
       {(!playerTarget || Boolean(pipMode)) && (
         <MobileBottomNav activeTab={activeBottomTab} onSelectTab={handleBottomNavSelect} />
       )}
+
+      <UpdateBanner
+        updateInfo={updateInfo}
+        statusMessage={updateStatusMsg}
+        busy={applyingUpdate}
+        videoActive={Boolean(playerTarget && !pipMode)}
+        onApply={handleApplyUpdate}
+        onDismiss={handleDismissUpdate}
+      />
     </div>
   );
 }
