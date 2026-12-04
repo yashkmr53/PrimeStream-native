@@ -86,6 +86,18 @@ function qualityRank(label) {
   return 0;
 }
 
+function hasBufferedAhead(v) {
+  if (!v) return false;
+  if (v.readyState >= 3) return true;
+  const t = v.currentTime || 0;
+  for (let i = 0; i < (v.buffered?.length || 0); i++) {
+    if (v.buffered.start(i) <= t + 0.1 && v.buffered.end(i) > t + 0.75) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function estimateConnectionBps() {
   const conn =
     typeof navigator !== 'undefined'
@@ -301,6 +313,11 @@ export default function StreamPlayer({
   const [playing, setPlaying] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const [videoBuffering, setVideoBuffering] = useState(true);
+  const videoReadyRef = useRef(false);
+  const videoBufferingRef = useRef(true);
+  const lastTimeUpdateRef = useRef(0);
+  videoReadyRef.current = videoReady;
+  videoBufferingRef.current = videoBuffering;
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedPct, setBufferedPct] = useState(0);
@@ -908,6 +925,15 @@ export default function StreamPlayer({
         const lvl = levels[data.level];
         if (lvl) {
           setAutoCurrentQuality(getHlsLevelQualityLabel(lvl, data.level));
+        }
+      });
+      hls.on(Hls.Events.FRAG_BUFFERED, () => {
+        if (hasBufferedAhead(video) && (videoBufferingRef.current || !videoReadyRef.current)) {
+          const dur = video.duration;
+          if (!Number.isFinite(dur) || dur <= 0 || dur >= MIN_DURATION_SEC) {
+            setVideoReady(true);
+            setVideoBuffering(false);
+          }
         }
       });
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
@@ -1662,34 +1688,43 @@ export default function StreamPlayer({
     []
   );
 
-  const handleDynamicStall = useCallback(() => {
-    setVideoBuffering(true);
-    if (
-      resolutionModeRef.current !== 'auto' ||
-      !videoReady ||
-      hlsLevels.length > 1 ||
-      enrichedStreams.length <= 1
-    ) {
-      return;
-    }
-    const now = Date.now();
-    const w = stallWindowRef.current;
-    if (!w.firstAt || now - w.firstAt > 14000) {
-      stallWindowRef.current = { count: 1, firstAt: now };
-      return;
-    }
-    w.count += 1;
-    if (w.count < 2) return;
+  const handleDynamicStall = useCallback(
+    (e) => {
+      const v = e?.currentTarget || videoRef.current;
+      // Ignore spurious stalled/waiting signals when future frames are already buffered
+      if (hasBufferedAhead(v) || (e?.type === 'stalled' && v && !v.paused && v.readyState >= 2)) {
+        if (videoBufferingRef.current) setVideoBuffering(false);
+        return;
+      }
+      setVideoBuffering(true);
+      if (
+        resolutionModeRef.current !== 'auto' ||
+        !videoReady ||
+        hlsLevels.length > 1 ||
+        enrichedStreams.length <= 1
+      ) {
+        return;
+      }
+      const now = Date.now();
+      const w = stallWindowRef.current;
+      if (!w.firstAt || now - w.firstAt > 14000) {
+        stallWindowRef.current = { count: 1, firstAt: now };
+        return;
+      }
+      w.count += 1;
+      if (w.count < 2) return;
 
-    const lower = findLowerBandwidthStream(enrichedStreams, activeIndex);
+      const lower = findLowerBandwidthStream(enrichedStreams, activeIndex);
 
-    if (lower) {
-      const pos = videoRef.current?.currentTime || 0;
-      if (pos > 5) seamlessSeekRef.current = pos;
-      stallWindowRef.current = { count: 0, firstAt: 0 };
-      onSelectIndex(lower.idx);
-    }
-  }, [videoReady, hlsLevels.length, enrichedStreams, activeIndex, onSelectIndex, findLowerBandwidthStream]);
+      if (lower) {
+        const pos = videoRef.current?.currentTime || 0;
+        if (pos > 5) seamlessSeekRef.current = pos;
+        stallWindowRef.current = { count: 0, firstAt: 0 };
+        onSelectIndex(lower.idx);
+      }
+    },
+    [videoReady, hlsLevels.length, enrichedStreams, activeIndex, onSelectIndex, findLowerBandwidthStream]
+  );
 
   const useForceLandscape = !pipMode && forceLandscape;
   const stageClass = [
@@ -1786,16 +1821,24 @@ export default function StreamPlayer({
           playsInline
           crossOrigin="anonymous"
           onLoadStart={() => {
+            lastTimeUpdateRef.current = 0;
             setVideoReady(false);
             setVideoBuffering(true);
           }}
-          onPlay={() => setPlaying(true)}
+          onPlay={(e) => {
+            setPlaying(true);
+            if (hasBufferedAhead(e.currentTarget)) markVideoPlayable(e.currentTarget);
+          }}
           onPlaying={(e) => {
             setPlaying(true);
             markVideoPlayable(e.currentTarget);
           }}
           onLoadedData={(e) => markVideoPlayable(e.currentTarget)}
           onCanPlay={(e) => markVideoPlayable(e.currentTarget)}
+          onCanPlayThrough={(e) => markVideoPlayable(e.currentTarget)}
+          onSeeked={(e) => {
+            if (hasBufferedAhead(e.currentTarget)) markVideoPlayable(e.currentTarget);
+          }}
           onWaiting={handleDynamicStall}
           onStalled={handleDynamicStall}
           onPause={() => {
@@ -1804,8 +1847,16 @@ export default function StreamPlayer({
           }}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
+            const prevT = lastTimeUpdateRef.current;
+            lastTimeUpdateRef.current = v.currentTime;
             setCurrentTime(v.currentTime);
             flushProgress(false);
+            if (
+              (!videoReadyRef.current || videoBufferingRef.current) &&
+              (hasBufferedAhead(v) || (!v.paused && v.currentTime > prevT + 0.05))
+            ) {
+              markVideoPlayable(v);
+            }
             if (v.buffered?.length && v.duration > 0) {
               const end = v.buffered.end(v.buffered.length - 1);
               setBufferedPct(Math.min(100, (end / v.duration) * 100));
@@ -1813,6 +1864,9 @@ export default function StreamPlayer({
           }}
           onProgress={(e) => {
             const v = e.currentTarget;
+            if (videoBufferingRef.current && hasBufferedAhead(v) && !v.paused) {
+              markVideoPlayable(v);
+            }
             if (v.buffered?.length && v.duration > 0) {
               const end = v.buffered.end(v.buffered.length - 1);
               setBufferedPct(Math.min(100, (end / v.duration) * 100));

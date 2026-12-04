@@ -677,18 +677,31 @@ def fetch_opensubtitles(
     return result
 
 
+_TRANSLATE_HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+}
+
+
+def _is_valid_translation(text: str) -> bool:
+    if not text:
+        return False
+    upper = text.upper()
+    return 'MYMEMORY WARNING' not in upper and 'QUERY LENGTH LIMIT' not in upper
+
+
 def _translate_single_line(text: str, src: str, tgt: str) -> str:
     try:
         resp = requests.get(
             'https://translate.googleapis.com/translate_a/single',
             params={'client': 'gtx', 'sl': src, 'tl': tgt, 'dt': 't', 'q': text},
+            headers=_TRANSLATE_HEADERS,
             timeout=5,
         )
         if resp.ok:
             payload = resp.json()
             if isinstance(payload, list) and payload and isinstance(payload[0], list):
                 translated = ''.join(seg[0] for seg in payload[0] if seg and seg[0]).strip()
-                if translated:
+                if _is_valid_translation(translated):
                     return translated
     except Exception:
         pass
@@ -697,12 +710,13 @@ def _translate_single_line(text: str, src: str, tgt: str) -> str:
         resp = requests.get(
             'https://api.mymemory.translated.net/get',
             params={'q': text, 'langpair': f'{src}|{tgt}'},
+            headers=_TRANSLATE_HEADERS,
             timeout=5,
         )
         if resp.ok:
             payload = resp.json()
             translated = ((payload.get('responseData') or {}).get('translatedText') or '').strip()
-            if translated:
+            if _is_valid_translation(translated):
                 return translated
     except Exception:
         pass
@@ -737,33 +751,55 @@ def translate_cue_texts(texts: list[str], source_lang: str = 'en', target_lang: 
         while pos < len(missing_indices):
             idx = missing_indices[pos]
             line = missing_lines[idx]
-            if batch_lines and (char_len + len(line) + 1 > 1200 or len(batch_lines) >= 15):
+            if batch_lines and (char_len + len(line) + 5 > 380 or len(batch_lines) >= 6):
                 break
             batch_indices.append(idx)
             batch_lines.append(line)
-            char_len += len(line) + 1
+            char_len += len(line) + 5
             pos += 1
 
-        joined = '\n'.join(batch_lines)
+        joined_gtx = '\n'.join(batch_lines)
         resolved = False
         try:
             resp = requests.get(
                 'https://translate.googleapis.com/translate_a/single',
-                params={'client': 'gtx', 'sl': src, 'tl': tgt, 'dt': 't', 'q': joined},
-                timeout=6,
+                params={'client': 'gtx', 'sl': src, 'tl': tgt, 'dt': 't', 'q': joined_gtx},
+                headers=_TRANSLATE_HEADERS,
+                timeout=5,
             )
             if resp.ok:
                 payload = resp.json()
                 if isinstance(payload, list) and payload and isinstance(payload[0], list):
                     translated_blob = ''.join(seg[0] for seg in payload[0] if seg and seg[0])
                     parts = [p.strip() for p in translated_blob.splitlines()]
-                    if len(parts) == len(batch_indices) and all(parts):
+                    if len(parts) == len(batch_indices) and all(_is_valid_translation(p) for p in parts):
                         for idx, orig, tr in zip(batch_indices, batch_lines, parts):
                             _TRANSLATE_CACHE[(src, tgt, orig)] = tr
                             output[idx] = tr
                         resolved = True
         except Exception:
             pass
+
+        if not resolved:
+            joined_mm = ' ||| '.join(batch_lines)
+            try:
+                resp = requests.get(
+                    'https://api.mymemory.translated.net/get',
+                    params={'q': joined_mm, 'langpair': f'{src}|{tgt}'},
+                    headers=_TRANSLATE_HEADERS,
+                    timeout=6,
+                )
+                if resp.ok:
+                    payload = resp.json()
+                    translated_blob = ((payload.get('responseData') or {}).get('translatedText') or '').strip()
+                    parts = [p.strip() for p in translated_blob.split('|||')]
+                    if len(parts) == len(batch_indices) and all(_is_valid_translation(p) for p in parts):
+                        for idx, orig, tr in zip(batch_indices, batch_lines, parts):
+                            _TRANSLATE_CACHE[(src, tgt, orig)] = tr
+                            output[idx] = tr
+                        resolved = True
+            except Exception:
+                pass
 
         if not resolved:
             with ThreadPoolExecutor(max_workers=4) as pool:
