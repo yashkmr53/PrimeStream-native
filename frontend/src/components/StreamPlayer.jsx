@@ -1128,7 +1128,7 @@ export default function StreamPlayer({
           </div>
         )}
 
-        {activeStream && !/\.m3u8(\?|$)/i.test(activeStream.url) && (
+        {!viewportInfo.isMobile && activeStream && !/\.m3u8(\?|$)/i.test(activeStream.url) && (
           <video
             ref={thumbVideoRef}
             src={playbackUrl}

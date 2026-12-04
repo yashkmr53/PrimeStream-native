@@ -82,6 +82,8 @@ export default function HeroCarousel({ items, pausedExternal = false, onSelectTi
                   src={imgSrc}
                   alt=""
                   className="atv-hero-img"
+                  loading={isActive ? 'eager' : 'lazy'}
+                  decoding="async"
                   onError={() =>
                     setBrokenIds((prev) => {
                       const next = new Set(prev);

@@ -54,6 +54,7 @@ export default function SearchResults({ query, results, searching, error, onSele
                     src={posterSrc}
                     alt={item.title}
                     loading="lazy"
+                    decoding="async"
                     onError={() =>
                       setBrokenIds((prev) => {
                         const next = new Set(prev);

@@ -55,6 +55,7 @@ export default function MediaShelf({ title, items, onSelectTitle }) {
                     src={posterSrc}
                     alt={item.title}
                     loading="lazy"
+                    decoding="async"
                     onError={() =>
                       setBrokenIds((prev) => {
                         const next = new Set(prev);

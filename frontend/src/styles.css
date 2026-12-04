@@ -681,12 +681,13 @@ select:focus-visible {
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+  contain: layout style paint;
   cursor: pointer;
   text-align: left;
   padding: 0;
   color: var(--pv-text);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.24s ease;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
 }
 
 .pv-card:hover {
@@ -738,9 +739,7 @@ select:focus-visible {
   position: absolute;
   top: 10px;
   left: 10px;
-  background: rgba(11, 17, 24, 0.62);
-  backdrop-filter: blur(14px) saturate(160%);
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  background: rgba(9, 15, 22, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.2);
   color: #eef3f8;
   font-size: 10px;
@@ -762,11 +761,9 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.1) 100%);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.26) 0%, rgba(16, 26, 40, 0.72) 100%);
   border: 1px solid rgba(255, 255, 255, 0.35);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
   color: #fff;
   opacity: 0;
   transition: opacity 0.2s ease, transform 0.2s ease;
@@ -1172,17 +1169,17 @@ select:focus-visible {
   display: flex;
   align-items: center;
   gap: 16px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.09) 0%, rgba(16, 25, 38, 0.62) 100%);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.09) 0%, rgba(16, 25, 38, 0.84) 100%);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 26px rgba(0, 0, 0, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 20px rgba(0, 0, 0, 0.3);
   border-radius: 18px;
   padding: 12px 16px 12px 12px;
+  content-visibility: auto;
+  contain-intrinsic-size: 112px;
   cursor: pointer;
   text-align: left;
   color: var(--pv-text);
-  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
 }
 
 .pv-episode-row:hover {
@@ -1230,9 +1227,7 @@ select:focus-visible {
   font-weight: 700;
   letter-spacing: 0.03em;
   color: #ffffff;
-  background: rgba(10, 16, 24, 0.72);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(10, 16, 24, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.2);
 }
 
@@ -1247,11 +1242,9 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   color: #ffffff;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.08) 100%);
-  backdrop-filter: blur(14px) saturate(180%);
-  -webkit-backdrop-filter: blur(14px) saturate(180%);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(16, 26, 40, 0.78) 100%);
   border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 14px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
   transition: transform 0.16s ease, background 0.16s ease;
 }
 
@@ -1786,18 +1779,16 @@ select:focus-visible {
 
 .pv-next-ep-card {
   flex: 0 0 228px;
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.12) 0%, rgba(16, 25, 38, 0.72) 100%);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.12) 0%, rgba(16, 25, 38, 0.86) 100%);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px rgba(0, 0, 0, 0.4);
   border-radius: 16px;
   overflow: hidden;
   padding: 0;
   color: var(--pv-text);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+  transition: border-color 0.16s ease, transform 0.16s ease;
 }
 
 .pv-next-ep-card:hover {
@@ -1971,6 +1962,7 @@ select:focus-visible {
   height: 100vw;
   transform: translate(-50%, -50%) rotate(90deg);
   transform-origin: center center;
+  will-change: transform;
 }
 
 .pv-player-overlay.force-landscape .pv-player-topbar {
@@ -2036,6 +2028,8 @@ select:focus-visible {
   border-radius: 999px;
   padding: 5px 10px;
   gap: 6px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .pv-player-overlay.mobile-player .pv-mobile-center-controls {
@@ -2230,14 +2224,36 @@ select:focus-visible {
 
 /* Mobile Breakpoint — Android Material 3 + Liquid Glass UI */
 @media (max-width: 639px) {
+  .atv-shelf {
+    content-visibility: auto;
+    contain-intrinsic-size: 270px;
+  }
+  .atv-shelf-rail,
+  .pv-cast-rail,
+  .pv-next-ep-rail,
+  .pv-glass-bar {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  .atv-hero-slide.active .atv-hero-img {
+    animation: none;
+  }
+  .pv-card:hover,
+  .pv-card:hover .pv-card-poster,
+  .pv-episode-row:hover {
+    transform: none;
+  }
+  .pv-card-play {
+    display: none;
+  }
   .pv-nav {
     flex-wrap: nowrap;
     min-height: 56px;
     gap: 10px;
     padding: max(8px, env(safe-area-inset-top)) 14px 8px;
-    background: linear-gradient(180deg, rgba(15, 23, 32, 0.88) 0%, rgba(11, 17, 24, 0.78) 100%);
-    backdrop-filter: blur(24px) saturate(185%);
-    -webkit-backdrop-filter: blur(24px) saturate(185%);
+    background: rgba(13, 20, 29, 0.9);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   }
   .pv-nav-left {
@@ -2415,9 +2431,9 @@ select:focus-visible {
     display: flex;
     align-items: center;
     justify-content: space-around;
-    background: linear-gradient(135deg, rgba(24, 34, 48, 0.86) 0%, rgba(12, 18, 26, 0.9) 100%);
-    backdrop-filter: blur(26px) saturate(190%);
-    -webkit-backdrop-filter: blur(26px) saturate(190%);
+    background: rgba(14, 21, 31, 0.9);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     border: 1px solid rgba(255, 255, 255, 0.22);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 14px 36px rgba(0, 0, 0, 0.58);
   }

@@ -226,6 +226,7 @@ export default function TitleDetail({
                         src={person.profileUrl}
                         alt={person.name}
                         loading="lazy"
+                        decoding="async"
                         onError={() =>
                           setBrokenCastIds((prev) => {
                             const next = new Set(prev);
@@ -290,7 +291,13 @@ export default function TitleDetail({
                 >
                   <div className="pv-ep-thumb-wrap">
                     {ep.stillUrl ? (
-                      <img className="pv-episode-thumb" src={ep.stillUrl} alt={ep.name} />
+                      <img
+                        className="pv-episode-thumb"
+                        src={ep.stillUrl}
+                        alt={ep.name}
+                        loading="lazy"
+                        decoding="async"
+                      />
                     ) : (
                       <div className="pv-episode-thumb pv-episode-fallback">
                         <span>S{seasonNum} E{ep.episodeNumber}</span>
