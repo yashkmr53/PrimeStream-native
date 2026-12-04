@@ -106,20 +106,30 @@ function formatTime(sec) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-const TRANSLATE_TARGETS = [
-  { code: 'original', label: 'Original' },
+const CAPTION_LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'hi', label: 'Hindi' },
   { code: 'es', label: 'Spanish' },
   { code: 'fr', label: 'French' },
   { code: 'de', label: 'German' },
-  { code: 'ar', label: 'Arabic' },
   { code: 'pt', label: 'Portuguese' },
+  { code: 'it', label: 'Italian' },
+  { code: 'ar', label: 'Arabic' },
   { code: 'bn', label: 'Bengali' },
   { code: 'ta', label: 'Tamil' },
   { code: 'te', label: 'Telugu' },
+  { code: 'mr', label: 'Marathi' },
   { code: 'ja', label: 'Japanese' },
   { code: 'ko', label: 'Korean' },
+  { code: 'ru', label: 'Russian' },
+  { code: 'zh', label: 'Chinese' },
+  { code: 'id', label: 'Indonesian' },
+  { code: 'tr', label: 'Turkish' },
+  { code: 'nl', label: 'Dutch' },
+  { code: 'pl', label: 'Polish' },
+  { code: 'uk', label: 'Ukrainian' },
+  { code: 'th', label: 'Thai' },
+  { code: 'vi', label: 'Vietnamese' },
 ];
 
 const SUB_CODE_MAP = {
@@ -234,13 +244,6 @@ function parseVttCues(vttText) {
   return cues;
 }
 
-function srtToVtt(text) {
-  const clean = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  if (clean.trimStart().startsWith('WEBVTT')) return clean;
-  const converted = clean.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-  return `WEBVTT\n\n${converted}`;
-}
-
 export default function StreamPlayer({
   tmdbId,
   title,
@@ -266,7 +269,6 @@ export default function StreamPlayer({
   const overlayRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
-  const subtitleFileRef = useRef(null);
   const hideHudTimerRef = useRef(null);
 
   const [logoBroken, setLogoBroken] = useState(false);
@@ -322,7 +324,6 @@ export default function StreamPlayer({
 
   const [openMenu, setOpenMenu] = useState(null);
   const [activeSubKey, setActiveSubKey] = useState('off');
-  const [customSubTrack, setCustomSubTrack] = useState(null);
   const [openSubtitles, setOpenSubtitles] = useState([]);
   const [loadingOpenSubs, setLoadingOpenSubs] = useState(false);
   const [subSearchQuery, setSubSearchQuery] = useState('');
@@ -391,6 +392,8 @@ export default function StreamPlayer({
     setVideoReady(false);
     setVideoBuffering(true);
     setActiveSubKey('off');
+    setLiveTranslateLang('original');
+    setSubSearchQuery('');
     setOpenMenu(null);
     thumbCacheRef.current.clear();
     setHoverThumbUrl('');
@@ -532,19 +535,40 @@ export default function StreamPlayer({
       seen.add(normKey);
       deduped.push(track);
     }
-    if (customSubTrack) deduped.push({ ...customSubTrack, badge: 'Local File', iso2: 'en' });
     return deduped;
-  }, [streamTracks, openSubTracks, customSubTrack]);
+  }, [streamTracks, openSubTracks]);
 
-  const filteredSubTracks = useMemo(() => {
+  const captionOptions = useMemo(() => {
+    const list = allSubTracks.map((t) => ({
+      ...t,
+      isNative: true,
+    }));
+    if (allSubTracks.length > 0) {
+      const nativeIso = new Set(allSubTracks.map((t) => (t.iso2 || '').toLowerCase()));
+      const nativeLabels = new Set(allSubTracks.map((t) => t.label.toLowerCase()));
+      for (const lang of CAPTION_LANGUAGES) {
+        if (nativeIso.has(lang.code) || nativeLabels.has(lang.label.toLowerCase())) continue;
+        list.push({
+          key: `translate-${lang.code}`,
+          label: lang.label,
+          iso2: lang.code,
+          badge: 'Auto-Translate',
+          isNative: false,
+        });
+      }
+    }
+    return list;
+  }, [allSubTracks]);
+
+  const filteredCaptionOptions = useMemo(() => {
     const q = subSearchQuery.trim().toLowerCase();
-    if (!q) return allSubTracks;
-    return allSubTracks.filter(
+    if (!q) return captionOptions;
+    return captionOptions.filter(
       (t) =>
         t.label.toLowerCase().includes(q) ||
         (t.badge || '').toLowerCase().includes(q)
     );
-  }, [allSubTracks, subSearchQuery]);
+  }, [captionOptions, subSearchQuery]);
 
   const activeTrack = useMemo(
     () => allSubTracks.find((t) => t.key === activeSubKey) || null,
@@ -646,14 +670,6 @@ export default function StreamPlayer({
     const key = `${activeTrack.iso2}|${liveTranslateLang}|${activeCue.text}`;
     return translatedCacheRef.current.get(key) || activeCue.text;
   }, [activeCue, activeSubKey, activeTrack, liveTranslateLang, translatedTick]);
-
-  useEffect(() => {
-    return () => {
-      if (customSubTrack?.blobUrl) {
-        URL.revokeObjectURL(customSubTrack.blobUrl);
-      }
-    };
-  }, [customSubTrack]);
 
   const playbackUrl = useMemo(() => {
     if (!activeStream) return '';
@@ -940,26 +956,6 @@ export default function StreamPlayer({
       video.play().catch(() => {});
     }
     onEnterPip?.('mini');
-  }
-
-  function handleSubtitleUpload(e) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const vttText = srtToVtt(String(reader.result || ''));
-      const blob = new Blob([vttText], { type: 'text/vtt' });
-      const blobUrl = URL.createObjectURL(blob);
-      setCustomSubTrack({
-        key: 'local-file',
-        label: file.name,
-        src: blobUrl,
-        blobUrl,
-      });
-      setActiveSubKey('local-file');
-      setOpenMenu(null);
-    };
-    reader.readAsText(file);
   }
 
   function handleSelectQualityLabel(label) {
@@ -1946,58 +1942,15 @@ export default function StreamPlayer({
 
       {!pipMode && !isFetchingInitial && openMenu === 'subtitles' && (
         <div className="pv-sub-popover pv-sub-popover-lg mac-glass" onClick={(e) => e.stopPropagation()}>
-          <div className="pv-sub-head-row">
-            <div className="pv-sub-title">Live Captions &amp; Subtitles</div>
-            <button
-              type="button"
-              className={`pv-live-cc-toggle ${activeSubKey !== 'off' ? 'active' : ''}`}
-              onClick={() => {
-                if (activeSubKey !== 'off') {
-                  setActiveSubKey('off');
-                } else {
-                  const preferred =
-                    allSubTracks.find((t) => t.iso2 === 'en') || allSubTracks[0];
-                  if (preferred) setActiveSubKey(preferred.key);
-                }
-              }}
-            >
-              {activeSubKey !== 'off' ? 'Captions On' : 'Captions Off'}
-            </button>
-          </div>
+          <div className="pv-sub-title">Captions &amp; Subtitles</div>
 
-          <div className="pv-translate-bar">
-            <label htmlFor="pv-translate-select" className="pv-translate-label">
-              Live Translate
-            </label>
-            <select
-              id="pv-translate-select"
-              className="pv-translate-select"
-              value={liveTranslateLang}
-              onChange={(e) => {
-                const nextLang = e.target.value;
-                setLiveTranslateLang(nextLang);
-                if (nextLang !== 'original' && activeSubKey === 'off') {
-                  const preferred =
-                    allSubTracks.find((t) => t.iso2 === 'en') || allSubTracks[0];
-                  if (preferred) setActiveSubKey(preferred.key);
-                }
-              }}
-            >
-              {TRANSLATE_TARGETS.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {lang.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {allSubTracks.length > 5 && (
+          {captionOptions.length > 5 && (
             <input
               type="text"
               className="pv-sub-search"
               value={subSearchQuery}
               onChange={(e) => setSubSearchQuery(e.target.value)}
-              placeholder="Filter language..."
+              placeholder="Search language..."
               aria-label="Filter subtitle languages"
             />
           )}
@@ -2008,6 +1961,7 @@ export default function StreamPlayer({
               className={`pv-sub-item pv-sub-row ${activeSubKey === 'off' ? 'active' : ''}`}
               onClick={() => {
                 setActiveSubKey('off');
+                setLiveTranslateLang('original');
                 setOpenMenu(null);
               }}
             >
@@ -2018,37 +1972,43 @@ export default function StreamPlayer({
                 Finding subtitles...
               </div>
             )}
-            {filteredSubTracks.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                className={`pv-sub-item pv-sub-row ${activeSubKey === t.key ? 'active' : ''}`}
-                onClick={() => {
-                  setActiveSubKey(t.key);
-                  setOpenMenu(null);
-                }}
-              >
-                <span className="pv-sub-lang-name">{t.label}</span>
-                {t.badge && <span className="pv-sub-badge">{t.badge}</span>}
-              </button>
-            ))}
+            {!loadingOpenSubs && !allSubTracks.length && (
+              <div className="pv-player-subtitle" style={{ padding: '6px 10px' }}>
+                No subtitles available for this stream
+              </div>
+            )}
+            {filteredCaptionOptions.map((opt) => {
+              const isSelected =
+                activeSubKey !== 'off' &&
+                (liveTranslateLang !== 'original'
+                  ? !opt.isNative && opt.iso2 === liveTranslateLang
+                  : opt.isNative && opt.key === activeSubKey);
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  className={`pv-sub-item pv-sub-row ${isSelected ? 'active' : ''}`}
+                  onClick={() => {
+                    if (opt.isNative) {
+                      setActiveSubKey(opt.key);
+                      setLiveTranslateLang('original');
+                    } else {
+                      const baseTrack =
+                        allSubTracks.find((t) => t.iso2 === 'en') || allSubTracks[0];
+                      if (baseTrack) {
+                        setActiveSubKey(baseTrack.key);
+                        setLiveTranslateLang(opt.iso2);
+                      }
+                    }
+                    setOpenMenu(null);
+                  }}
+                >
+                  <span className="pv-sub-lang-name">{opt.label}</span>
+                  {opt.badge && <span className="pv-sub-badge">{opt.badge}</span>}
+                </button>
+              );
+            })}
           </div>
-
-          <div className="pv-sub-divider" />
-          <button
-            type="button"
-            className="pv-sub-item pv-sub-row"
-            onClick={() => subtitleFileRef.current?.click()}
-          >
-            <span>Upload .srt / .vtt file...</span>
-          </button>
-          <input
-            ref={subtitleFileRef}
-            type="file"
-            accept=".srt,.vtt"
-            style={{ display: 'none' }}
-            onChange={handleSubtitleUpload}
-          />
         </div>
       )}
 
