@@ -1066,7 +1066,7 @@ export default function StreamPlayer({
               onClick={togglePlay}
               aria-label={playing ? 'Mobile pause' : 'Mobile play'}
             >
-              {playing ? <PauseIcon size={26} /> : <PlayIcon size={26} />}
+              {playing ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
             </button>
           </div>
         )}
