@@ -5,7 +5,14 @@
   "server": {
     "androidScheme": "https"
   },
+  "ios": {
+    "contentInset": "never"
+  },
   "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable",
+      "style": "DARK"
+    },
     "CapacitorUpdater": {
       "autoUpdate": false,
       "builtinMinimum": false,

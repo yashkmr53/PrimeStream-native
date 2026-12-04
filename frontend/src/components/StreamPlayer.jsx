@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { fetchOpenSubtitles, translateTexts } from '../api';
-import { apiUrl } from '../apiConfig';
+import { apiUrl, getPlatform } from '../apiConfig';
+import { setDesktopWindowFullscreen, setPlayerImmersive } from '../nativeImmersive';
 import {
   ArrowLeftIcon,
   CaptionsIcon,
@@ -334,6 +335,8 @@ export default function StreamPlayer({
   const [volume, setVolume] = useState(1);
   const [isPip, setIsPip] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const preFsZoomRef = useRef(null);
+  const wasDomFsRef = useRef(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [viewportInfo, setViewportInfo] = useState(() => {
     if (typeof window === 'undefined') return { isMobile: false, isPortrait: false };
@@ -414,10 +417,6 @@ export default function StreamPlayer({
     window.addEventListener('resize', updateViewport);
     window.addEventListener('orientationchange', updateViewport);
 
-    if (window.innerWidth <= 767) {
-      screen.orientation?.lock?.('landscape').catch(() => {});
-    }
-
     return () => {
       document.documentElement.style.overflow = prevHtmlOverflow;
       document.body.style.overflow = prevBodyOverflow;
@@ -427,9 +426,22 @@ export default function StreamPlayer({
       if (tapStateRef.current.clearFeedbackTimer) clearTimeout(tapStateRef.current.clearFeedbackTimer);
       if (meterClearTimerRef.current) clearTimeout(meterClearTimerRef.current);
       if (meterFadeTimerRef.current) clearTimeout(meterFadeTimerRef.current);
-      screen.orientation?.unlock?.();
+      setPlayerImmersive(false);
+      setDesktopWindowFullscreen(false);
     };
   }, []);
+
+  useEffect(() => {
+    if (pipMode) {
+      setPlayerImmersive(false);
+      return;
+    }
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const coarse = window.matchMedia?.('(pointer: coarse)')?.matches || false;
+    const lockLandscape = w <= 767 || (coarse && Math.min(w, h) <= 767);
+    setPlayerImmersive(true, { landscape: lockLandscape });
+  }, [pipMode]);
 
   useEffect(() => {
     setLogoBroken(false);
@@ -1033,15 +1045,28 @@ export default function StreamPlayer({
       }
     }
     function onFsChange() {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const domFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      if (domFs) {
+        wasDomFsRef.current = true;
+        setIsFullscreen(true);
+      } else if (wasDomFsRef.current) {
+        wasDomFsRef.current = false;
+        setIsFullscreen(false);
+        if (preFsZoomRef.current !== null) {
+          setZoomIndex(preFsZoomRef.current);
+          preFsZoomRef.current = null;
+        }
+      }
     }
     document.addEventListener('enterpictureinpicture', onEnterPipEvent);
     document.addEventListener('leavepictureinpicture', onLeavePipEvent);
     document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
     return () => {
       document.removeEventListener('enterpictureinpicture', onEnterPipEvent);
       document.removeEventListener('leavepictureinpicture', onLeavePipEvent);
       document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
     };
   }, [onClose, onRestoreFromPip]);
 
@@ -1067,15 +1092,61 @@ export default function StreamPlayer({
     [bumpHud]
   );
 
-  const toggleFullscreen = useCallback(() => {
+  const toggleFullscreen = useCallback(async () => {
+    const platform = getPlatform();
     const el = overlayRef.current;
-    if (!el) return;
-    if (!document.fullscreenElement) {
-      el.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+    const nextFs = !isFullscreen;
+
+    if (nextFs) {
+      if (zoomIndex !== 0) {
+        preFsZoomRef.current = zoomIndex;
+        setZoomIndex(0);
+      }
+      setIsFullscreen(true);
+      setOpenMenu(null);
+      setHudVisible(false);
+
+      if (platform === 'capacitor') {
+        await setPlayerImmersive(true, { landscape: true });
+      } else if (platform === 'tauri') {
+        await setDesktopWindowFullscreen(true);
+      } else if (el) {
+        try {
+          const req = el.requestFullscreen || el.webkitRequestFullscreen;
+          if (typeof req === 'function') {
+            await req.call(el);
+            wasDomFsRef.current = true;
+          } else if (videoRef.current?.webkitEnterFullscreen) {
+            videoRef.current.webkitEnterFullscreen();
+          }
+        } catch {
+          // Keep full-viewport stream state even if browser rejects Fullscreen API
+        }
+      }
+      return;
     }
-  }, []);
+
+    setIsFullscreen(false);
+    if (preFsZoomRef.current !== null) {
+      setZoomIndex(preFsZoomRef.current);
+      preFsZoomRef.current = null;
+    }
+    bumpHud();
+
+    if (platform === 'tauri') {
+      await setDesktopWindowFullscreen(false);
+    } else if (platform === 'capacitor') {
+      await setPlayerImmersive(!pipMode, { landscape: viewportInfo.isMobile });
+    } else if (document.fullscreenElement || document.webkitFullscreenElement) {
+      try {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        await exit?.call(document);
+      } catch {
+        // Ignore fullscreen exit errors
+      }
+      wasDomFsRef.current = false;
+    }
+  }, [isFullscreen, zoomIndex, pipMode, viewportInfo.isMobile, bumpHud]);
 
   useEffect(() => {
     function handleKey(e) {
@@ -1091,13 +1162,17 @@ export default function StreamPlayer({
         seekBy(-10);
       } else if (e.key === 'f' || e.key === 'F') {
         toggleFullscreen();
-      } else if (e.key === 'Escape' && !document.fullscreenElement) {
-        onClose();
+      } else if (e.key === 'Escape') {
+        if (isFullscreen) {
+          toggleFullscreen();
+        } else if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+          onClose();
+        }
       }
     }
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [togglePlay, seekBy, toggleFullscreen, onClose]);
+  }, [togglePlay, seekBy, toggleFullscreen, isFullscreen, onClose]);
 
   async function togglePip() {
     setOpenMenu(null);
@@ -1731,6 +1806,7 @@ export default function StreamPlayer({
     'pv-player-overlay',
     viewportInfo.isMobile ? 'mobile-player' : '',
     useForceLandscape ? 'force-landscape' : '',
+    isFullscreen && !pipMode ? 'is-fullscreen' : '',
     pipMode === 'native' ? 'pip-hidden' : '',
     pipMode === 'mini' ? 'mini-pip mac-glass' : '',
   ]

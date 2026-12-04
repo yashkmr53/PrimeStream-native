@@ -921,27 +921,32 @@ export default function App() {
       ? watchlist.filter((i) => i.mediaType === 'tv')
       : watchlist;
 
+  const isNativeMobileApp = getPlatform() === 'capacitor';
+  const hideDetailChrome = isNativeMobileApp && Boolean(selectedTitle);
+
   return (
-    <div className="pv-app">
-      <Navbar
-        query={query}
-        setQuery={setQuery}
-        searching={searching}
-        onSearch={handleSearch}
-        onGoHome={() => {
-          setHomeCategory('home');
-          setMobileSearchOpen(false);
-          handleGoHome();
-        }}
-        showHomePill={hasSearched || Boolean(selectedTitle)}
-        canInstall={Boolean(installPromptEvent)}
-        onInstallApp={handleInstallApp}
-        onCheckUpdates={handleCheckUpdates}
-        checkingUpdates={checkingUpdates}
-        searchInputRef={searchInputRef}
-        mobileSearchOpen={mobileSearchOpen}
-        setMobileSearchOpen={setMobileSearchOpen}
-      />
+    <div className={`pv-app ${hideDetailChrome ? 'pv-native-detail' : ''}`}>
+      {!hideDetailChrome && (
+        <Navbar
+          query={query}
+          setQuery={setQuery}
+          searching={searching}
+          onSearch={handleSearch}
+          onGoHome={() => {
+            setHomeCategory('home');
+            setMobileSearchOpen(false);
+            handleGoHome();
+          }}
+          showHomePill={hasSearched || Boolean(selectedTitle)}
+          canInstall={Boolean(installPromptEvent)}
+          onInstallApp={handleInstallApp}
+          onCheckUpdates={handleCheckUpdates}
+          checkingUpdates={checkingUpdates}
+          searchInputRef={searchInputRef}
+          mobileSearchOpen={mobileSearchOpen}
+          setMobileSearchOpen={setMobileSearchOpen}
+        />
+      )}
 
       {serverWaking && (
         <div className="pv-coldstart-pill mac-glass" role="status" aria-live="polite">
@@ -1066,7 +1071,7 @@ export default function App() {
         />
       )}
 
-      {(!playerTarget || Boolean(pipMode)) && (
+      {(!playerTarget || Boolean(pipMode)) && !hideDetailChrome && (
         <MobileBottomNav activeTab={activeBottomTab} onSelectTab={handleBottomNavSelect} />
       )}
 
