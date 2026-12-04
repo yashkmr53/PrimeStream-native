@@ -6,12 +6,12 @@ export default function HeroCarousel({ items, pausedExternal = false, onSelectTi
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [trailerMuted, setTrailerMuted] = useState(true);
-  const [trailerReady, setTrailerReady] = useState(false);
+  const [readyTrailerKey, setReadyTrailerKey] = useState(null);
   const [brokenIds, setBrokenIds] = useState(() => new Set());
   const touchStartX = useRef(null);
 
   useEffect(() => {
-    setTrailerReady(false);
+    setReadyTrailerKey(null);
   }, [activeIndex, pausedExternal]);
 
   useEffect(() => {
@@ -60,12 +60,14 @@ export default function HeroCarousel({ items, pausedExternal = false, onSelectTi
         {items.map((item, idx) => {
           const isActive = idx === activeIndex;
           const imgSrc = !brokenIds.has(item.id) ? item.backdropUrl || item.posterUrl : null;
+          const isSlideTrailerReady =
+            isActive && !pausedExternal && Boolean(item.trailerKey) && readyTrailerKey === item.trailerKey;
 
           return (
             <div
               key={`${item.mediaType}-${item.id}`}
               className={`atv-hero-slide ${isActive ? 'active' : ''} ${
-                isActive && trailerReady ? 'trailer-ready' : ''
+                isSlideTrailerReady ? 'trailer-ready' : ''
               }`}
               aria-hidden={!isActive}
             >
@@ -74,7 +76,9 @@ export default function HeroCarousel({ items, pausedExternal = false, onSelectTi
                   trailerKey={item.trailerKey}
                   title={item.title}
                   muted={trailerMuted}
-                  onReadyChange={setTrailerReady}
+                  onReadyChange={(ready) =>
+                    setReadyTrailerKey(ready ? item.trailerKey : null)
+                  }
                 />
               )}
               {imgSrc && (

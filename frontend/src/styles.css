@@ -269,6 +269,7 @@ select:focus-visible {
   inset: 0;
   opacity: 0;
   transition: opacity 0.85s ease;
+  container-type: size;
 }
 
 .atv-hero-slide.active {
@@ -295,13 +296,28 @@ select:focus-visible {
   top: 50%;
   left: 50%;
   z-index: 0;
-  width: auto;
-  height: 138%;
+  width: 177.78vh;
+  height: 100%;
   min-width: 126%;
-  aspect-ratio: 16 / 9;
+  min-height: 126%;
   transform: translate(-50%, -50%);
   border: none;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.55s ease;
+}
+
+@supports (width: 1cqw) {
+  .atv-hero-trailer {
+    width: max(128cqw, calc(128cqh * 16 / 9));
+    height: max(128cqh, calc(128cqw * 9 / 16));
+    min-width: 0;
+    min-height: 0;
+  }
+}
+
+.atv-hero-slide.trailer-ready .atv-hero-trailer,
+.pv-detail-media.trailer-ready .atv-hero-trailer {
   opacity: 1;
 }
 
@@ -835,6 +851,7 @@ select:focus-visible {
   z-index: 0;
   isolation: isolate;
   overflow: hidden;
+  container-type: size;
 }
 
 .pv-detail-media .pv-hero-backdrop {

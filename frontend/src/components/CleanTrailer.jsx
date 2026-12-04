@@ -6,6 +6,13 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
   const connectedRef = useRef(false);
   const durationRef = useRef(0);
   const loopingRef = useRef(false);
+  const afterLoopRef = useRef(false);
+  const isPlayingRef = useRef(false);
+  const mutedRef = useRef(muted);
+  const onReadyChangeRef = useRef(onReadyChange);
+
+  mutedRef.current = muted;
+  onReadyChangeRef.current = onReadyChange;
 
   const sendCommand = (func, args = []) => {
     const win = iframeRef.current?.contentWindow;
@@ -17,31 +24,35 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
   };
 
   useEffect(() => {
-    revealedRef.current = false;
-    connectedRef.current = false;
-    durationRef.current = 0;
-    loopingRef.current = false;
-    onReadyChange?.(false);
-  }, [trailerKey, onReadyChange]);
-
-  useEffect(() => {
     sendCommand(muted ? 'mute' : 'unMute');
   }, [muted]);
 
   useEffect(() => {
+    revealedRef.current = false;
+    connectedRef.current = false;
+    durationRef.current = 0;
+    loopingRef.current = false;
+    afterLoopRef.current = false;
+    isPlayingRef.current = false;
+    onReadyChangeRef.current?.(false);
+
     let revealTimer = null;
     let handshakeTimer = null;
     let loopDelayTimer = null;
     let attempts = 0;
 
-    function reveal() {
-      if (revealedRef.current || loopingRef.current) return;
-      revealedRef.current = true;
+    function clearRevealTimer() {
       if (revealTimer) {
         clearTimeout(revealTimer);
         revealTimer = null;
       }
-      onReadyChange?.(true);
+    }
+
+    function reveal() {
+      if (revealedRef.current || loopingRef.current) return;
+      revealedRef.current = true;
+      clearRevealTimer();
+      onReadyChangeRef.current?.(true);
     }
 
     function nudgePlayback() {
@@ -51,27 +62,28 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
         JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
         'https://www.youtube.com'
       );
-      if (muted) sendCommand('mute');
-      sendCommand('playVideo');
+      if (mutedRef.current) sendCommand('mute');
+      if (!isPlayingRef.current) {
+        sendCommand('playVideo');
+      }
     }
 
     function scheduleDelayedRepeat() {
       if (loopingRef.current) return;
       loopingRef.current = true;
+      afterLoopRef.current = true;
       revealedRef.current = false;
-      if (revealTimer) {
-        clearTimeout(revealTimer);
-        revealTimer = null;
-      }
-      // Immediately show crisp backdrop so YouTube's replay button never appears
-      onReadyChange?.(false);
+      isPlayingRef.current = false;
+      clearRevealTimer();
+      // Immediately cover with crisp backdrop so YouTube's replay button never appears
+      onReadyChangeRef.current?.(false);
       sendCommand('pauseVideo');
 
       loopDelayTimer = setTimeout(() => {
         loopDelayTimer = null;
         loopingRef.current = false;
         sendCommand('seekTo', [0, true]);
-        if (muted) sendCommand('mute');
+        if (mutedRef.current) sendCommand('mute');
         sendCommand('playVideo');
       }, 2200);
     }
@@ -87,7 +99,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
     }, 350);
 
     function onFirstGesture() {
-      if (!revealedRef.current && !loopingRef.current) {
+      if (!revealedRef.current && !loopingRef.current && !isPlayingRef.current) {
         nudgePlayback();
       }
     }
@@ -117,6 +129,13 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
           ? msg.info.playerState
           : null;
 
+      if (playerState !== null) {
+        isPlayingRef.current = playerState === 1;
+        if (playerState !== 1) {
+          clearRevealTimer();
+        }
+      }
+
       const curTime =
         msg?.event === 'infoDelivery' && typeof msg?.info?.currentTime === 'number'
           ? msg.info.currentTime
@@ -144,14 +163,21 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
       }
 
       if (msg?.event === 'onReady' || playerState === -1 || playerState === 2 || playerState === 5) {
-        if (muted) sendCommand('mute');
-        sendCommand('playVideo');
+        if (mutedRef.current) sendCommand('mute');
+        if (!isPlayingRef.current) sendCommand('playVideo');
       }
 
-      if (curTime !== null && curTime >= 3.0 && curTime < Math.max(4, durationRef.current - 2)) {
+      // Wait until YouTube's initial play/title/bezel UI has completely faded out before showing the iframe
+      const minRevealTime = afterLoopRef.current ? 1.8 : 4.2;
+      if (
+        isPlayingRef.current &&
+        curTime !== null &&
+        curTime >= minRevealTime &&
+        curTime < Math.max(minRevealTime + 1, durationRef.current - 2)
+      ) {
         reveal();
       } else if (playerState === 1 && !revealedRef.current && !revealTimer) {
-        revealTimer = setTimeout(reveal, 3400);
+        revealTimer = setTimeout(reveal, afterLoopRef.current ? 2200 : 4600);
       }
     }
 
@@ -160,11 +186,11 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
       window.removeEventListener('message', handleMessage);
       window.removeEventListener('touchstart', onFirstGesture);
       window.removeEventListener('pointerdown', onFirstGesture);
-      if (revealTimer) clearTimeout(revealTimer);
+      clearRevealTimer();
       if (handshakeTimer) clearInterval(handshakeTimer);
       if (loopDelayTimer) clearTimeout(loopDelayTimer);
     };
-  }, [trailerKey, muted, onReadyChange]);
+  }, [trailerKey]);
 
   if (!trailerKey) return null;
 
@@ -191,8 +217,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
           JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
           'https://www.youtube.com'
         );
-        sendCommand(muted ? 'mute' : 'unMute');
-        sendCommand('playVideo');
+        sendCommand(mutedRef.current ? 'mute' : 'unMute');
       }}
     />
   );
