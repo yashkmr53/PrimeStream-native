@@ -1,36 +1,76 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
-export default function CleanTrailer({ trailerKey, title, muted }) {
+export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }) {
   const iframeRef = useRef(null);
-  const [readyToShow, setReadyToShow] = useState(false);
+  const revealedRef = useRef(false);
+  const connectedRef = useRef(false);
 
-  useEffect(() => {
-    setReadyToShow(false);
-  }, [trailerKey]);
-
-  useEffect(() => {
+  const sendCommand = (func, args = []) => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     win.postMessage(
-      JSON.stringify({ event: 'command', func: muted ? 'mute' : 'unMute', args: [] }),
+      JSON.stringify({ event: 'command', func, args }),
       'https://www.youtube.com'
     );
+  };
+
+  useEffect(() => {
+    revealedRef.current = false;
+    connectedRef.current = false;
+    onReadyChange?.(false);
+  }, [trailerKey, onReadyChange]);
+
+  useEffect(() => {
+    sendCommand(muted ? 'mute' : 'unMute');
   }, [muted]);
 
   useEffect(() => {
     let revealTimer = null;
-    let revealed = false;
+    let handshakeTimer = null;
+    let attempts = 0;
 
     function reveal() {
-      if (revealed) return;
-      revealed = true;
+      if (revealedRef.current) return;
+      revealedRef.current = true;
       if (revealTimer) clearTimeout(revealTimer);
-      setReadyToShow(true);
+      onReadyChange?.(true);
     }
+
+    function nudgePlayback() {
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      win.postMessage(
+        JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
+        'https://www.youtube.com'
+      );
+      if (muted) sendCommand('mute');
+      sendCommand('playVideo');
+    }
+
+    // Retry YouTube widget handshake on slower mobile networks until messages arrive
+    handshakeTimer = setInterval(() => {
+      if (connectedRef.current || attempts >= 12) {
+        clearInterval(handshakeTimer);
+        handshakeTimer = null;
+        return;
+      }
+      attempts += 1;
+      nudgePlayback();
+    }, 350);
+
+    // If mobile browser OS paused un-interacted autoplay, kick playback on first user touch/scroll
+    function onFirstGesture() {
+      if (!revealedRef.current) {
+        nudgePlayback();
+      }
+    }
+    window.addEventListener('touchstart', onFirstGesture, { passive: true });
+    window.addEventListener('pointerdown', onFirstGesture, { passive: true });
 
     function handleMessage(event) {
       if (!event.origin.includes('youtube.com')) return;
       if (event.source !== iframeRef.current?.contentWindow) return;
+      connectedRef.current = true;
 
       let msg;
       try {
@@ -51,31 +91,30 @@ export default function CleanTrailer({ trailerKey, title, muted }) {
           ? msg.info.currentTime
           : null;
 
-      if (curTime !== null && curTime >= 4.5) {
+      if (msg?.event === 'onReady' || playerState === -1 || playerState === 2 || playerState === 5) {
+        if (muted) sendCommand('mute');
+        sendCommand('playVideo');
+      }
+
+      if (curTime !== null && curTime >= 3.0) {
         reveal();
-      } else if (playerState === 1 && !revealed && !revealTimer) {
-        revealTimer = setTimeout(reveal, 4800);
+      } else if (playerState === 1 && !revealedRef.current && !revealTimer) {
+        revealTimer = setTimeout(reveal, 3400);
       } else if (playerState === 0) {
-        const win = iframeRef.current?.contentWindow;
-        if (win) {
-          win.postMessage(
-            JSON.stringify({ event: 'command', func: 'seekTo', args: [0, true] }),
-            'https://www.youtube.com'
-          );
-          win.postMessage(
-            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
-            'https://www.youtube.com'
-          );
-        }
+        sendCommand('seekTo', [0, true]);
+        sendCommand('playVideo');
       }
     }
 
     window.addEventListener('message', handleMessage);
     return () => {
       window.removeEventListener('message', handleMessage);
+      window.removeEventListener('touchstart', onFirstGesture);
+      window.removeEventListener('pointerdown', onFirstGesture);
       if (revealTimer) clearTimeout(revealTimer);
+      if (handshakeTimer) clearInterval(handshakeTimer);
     };
-  }, [trailerKey]);
+  }, [trailerKey, muted, onReadyChange]);
 
   if (!trailerKey) return null;
 
@@ -90,10 +129,10 @@ export default function CleanTrailer({ trailerKey, title, muted }) {
     <iframe
       ref={iframeRef}
       key={trailerKey}
-      className={`atv-hero-trailer ${readyToShow ? 'ready' : ''}`}
+      className="atv-hero-trailer"
       src={src}
       title={`${title} trailer`}
-      allow="autoplay; encrypted-media; picture-in-picture"
+      allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
       tabIndex={-1}
       onLoad={() => {
         const win = iframeRef.current?.contentWindow;
@@ -102,12 +141,8 @@ export default function CleanTrailer({ trailerKey, title, muted }) {
           JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
           'https://www.youtube.com'
         );
-        if (!muted) {
-          win.postMessage(
-            JSON.stringify({ event: 'command', func: 'unMute', args: [] }),
-            'https://www.youtube.com'
-          );
-        }
+        sendCommand(muted ? 'mute' : 'unMute');
+        sendCommand('playVideo');
       }}
     />
   );

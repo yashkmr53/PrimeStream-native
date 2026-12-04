@@ -20,6 +20,7 @@ export default function TitleDetail({
   const [backdropBroken, setBackdropBroken] = useState(false);
   const [logoBroken, setLogoBroken] = useState(false);
   const [trailerMuted, setTrailerMuted] = useState(true);
+  const [trailerReady, setTrailerReady] = useState(false);
   const [brokenCastIds, setBrokenCastIds] = useState(() => new Set());
 
   useEffect(() => {
@@ -30,6 +31,7 @@ export default function TitleDetail({
     setBackdropBroken(false);
     setLogoBroken(false);
     setTrailerMuted(true);
+    setTrailerReady(false);
 
     fetchTmdbDetails(String(item.id), item.mediaType)
       .then((data) => {
@@ -77,20 +79,21 @@ export default function TitleDetail({
   return (
     <main className="pv-detail-page">
       <section className="pv-hero pv-detail-hero">
-        <div className="pv-detail-media">
+        <div className={`pv-detail-media ${trailerReady && !trailerSuspended ? 'trailer-ready' : ''}`}>
+          {trailerKey && !trailerSuspended && (
+            <CleanTrailer
+              trailerKey={trailerKey}
+              title={info.title}
+              muted={trailerMuted}
+              onReadyChange={setTrailerReady}
+            />
+          )}
           {backdrop && !backdropBroken && (
             <img
               className="pv-hero-backdrop"
               src={backdrop}
               alt=""
               onError={() => setBackdropBroken(true)}
-            />
-          )}
-          {trailerKey && !trailerSuspended && (
-            <CleanTrailer
-              trailerKey={trailerKey}
-              title={info.title}
-              muted={trailerMuted}
             />
           )}
         </div>
