@@ -3074,25 +3074,7 @@ select:focus-visible {
   }
 }
 
-.pv-app.pv-native-shell .pv-nav,
-.pv-app.pv-native-shell .atv-pill-badge,
-.pv-app.pv-native-shell .pv-glass-btn,
-.pv-app.pv-native-shell .pv-glass-pill,
-.pv-app.pv-native-shell .pv-season-select,
-.pv-app.pv-native-shell .atv-secondary-btn,
-.pv-app.pv-native-shell .atv-mute-btn,
-.pv-app.pv-native-shell .pv-glass-bar,
-.pv-app.pv-native-shell .pv-floating-drawer,
-.pv-app.pv-native-shell .pv-sub-popover,
-.pv-app.pv-native-shell .pv-mobile-bottom-nav,
-.pv-app.pv-native-shell .mac-glass {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
-.pv-app.pv-native-shell .atv-hero-img {
-  animation: none !important;
-}
+/* Native shell preserves glass blur and hero animations */
 
 /* Settings Modal */
 .pv-settings-backdrop {

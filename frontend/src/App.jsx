@@ -449,6 +449,19 @@ export default function App() {
         setPlayerEpisodes([]);
       }
 
+      if (!providersRef.current.length) {
+        try {
+          const pData = await fetchProviders();
+          if (playbackSessionRef.current !== sessionId) return;
+          if (Array.isArray(pData?.providers) && pData.providers.length) {
+            providersRef.current = pData.providers;
+            setProviders(pData.providers);
+          }
+        } catch {
+          // Continue with fallback queue
+        }
+      }
+
       const queue = buildProviderQueue(target.mediaType);
       const firstBatch = queue.slice(0, 5);
       const rest = queue.slice(5);

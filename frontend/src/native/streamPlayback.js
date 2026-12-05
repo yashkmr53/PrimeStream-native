@@ -77,7 +77,7 @@ export async function launchCapacitorNativePlayer(stream, options = {}) {
     );
   }
 
-  await CapacitorVideoPlayer.initPlayer({
+  const res = await CapacitorVideoPlayer.initPlayer({
     mode: 'fullscreen',
     url: stream.url,
     playerId,
@@ -92,4 +92,8 @@ export async function launchCapacitorNativePlayer(stream, options = {}) {
     showControls: true,
     ...(startAtSec > 5 ? { seektime: Math.floor(startAtSec) } : {}),
   });
+  if (res && res.result === false) {
+    await cleanup();
+    throw new Error(res.message || 'Native player failed to initialize');
+  }
 }
