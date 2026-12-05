@@ -37,6 +37,9 @@ jobs:
         run: npm ci
 
       - name: Build bundle and sync Capacitor Android
+        env:
+          VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY }}
+          VITE_PROVIDER_REPO_URL: ${{ secrets.VITE_PROVIDER_REPO_URL }}
         run: |
           npm run build
           npx cap sync android
@@ -113,6 +116,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY }}
+          VITE_PROVIDER_REPO_URL: ${{ secrets.VITE_PROVIDER_REPO_URL }}
         with:
           projectPath: frontend
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}

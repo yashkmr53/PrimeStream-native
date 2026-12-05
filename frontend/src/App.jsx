@@ -987,8 +987,16 @@ export default function App() {
             </div>
           ) : homeError && !homeFeed.shelves.length ? (
             <div className="pv-home-empty">
-              <h2>Ready to stream</h2>
-              <p>Search any movie, series, or show above to start watching.</p>
+              <h2>Setup Required</h2>
+              <p>{homeError}</p>
+              <button
+                type="button"
+                className="pv-settings-primary-btn"
+                style={{ marginTop: 14 }}
+                onClick={() => setSettingsOpen(true)}
+              >
+                Open Settings
+              </button>
             </div>
           ) : (
             <>
@@ -1111,8 +1119,18 @@ export default function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onSettingsSaved={() => {
+          setHomeError('');
+          setHomeLoading(true);
           fetchHomeFeed()
             .then((feed) => setHomeFeed({ featured: feed.featured || [], shelves: feed.shelves || [] }))
+            .catch((err) => setHomeError(err?.message || 'Unable to load home feed.'))
+            .finally(() => setHomeLoading(false));
+          fetchProviders()
+            .then((data) => {
+              if (Array.isArray(data?.providers) && data.providers.length) {
+                setProviders(data.providers);
+              }
+            })
             .catch(() => {});
         }}
         onProvidersSynced={(nextProviders) => {
