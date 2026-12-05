@@ -1,9 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { getPlatform } from '../native/platform';
+import { getTauriProxyPort } from '../native/streamPlayback';
 
 const EMBED_HOST = 'https://www.youtube-nocookie.com';
 
 export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }) {
   const iframeRef = useRef(null);
+  const [tauriPort, setTauriPort] = useState(null);
+  const isTauri = getPlatform() === 'tauri';
   const revealedRef = useRef(false);
   const connectedRef = useRef(false);
   const durationRef = useRef(0);
@@ -33,6 +37,17 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
     sendCommand('setOption', ['captions', 'track', {}]);
     sendCommand('setOption', ['cc', 'track', {}]);
   };
+
+  useEffect(() => {
+    if (!isTauri) return undefined;
+    let active = true;
+    getTauriProxyPort().then((port) => {
+      if (active && port) setTauriPort(port);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isTauri]);
 
   useEffect(() => {
     sendCommand(muted ? 'mute' : 'unMute');
@@ -125,7 +140,10 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
     window.addEventListener('pointerdown', onFirstGesture, { passive: true });
 
     function handleMessage(event) {
-      if (!event.origin.includes('youtube.com') && !event.origin.includes('youtube-nocookie.com')) return;
+      const origin = event.origin || '';
+      const isYoutubeOrigin = origin.includes('youtube.com') || origin.includes('youtube-nocookie.com');
+      const isTauriProxyOrigin = isTauri && origin.startsWith('http://127.0.0.1:');
+      if (!isYoutubeOrigin && !isTauriProxyOrigin) return;
       if (event.source !== iframeRef.current?.contentWindow) return;
       connectedRef.current = true;
 
@@ -230,13 +248,16 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
   }, [trailerKey]);
 
   if (!trailerKey) return null;
+  if (isTauri && !tauriPort) return null;
 
   const rawOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const isPublicOrigin = /^https?:\/\/(?!localhost\b|127\.0\.0\.1\b|tauri\.localhost\b)/i.test(rawOrigin);
   const originParam = isPublicOrigin ? `&origin=${encodeURIComponent(rawOrigin)}` : '';
-  const src = `${EMBED_HOST}/embed/${encodeURIComponent(
-    trailerKey
-  )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=0&playsinline=1&enablejsapi=1${originParam}`;
+  const src = isTauri
+    ? `http://127.0.0.1:${tauriPort}/trailer?v=${encodeURIComponent(trailerKey)}`
+    : `${EMBED_HOST}/embed/${encodeURIComponent(
+        trailerKey
+      )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=0&playsinline=1&enablejsapi=1${originParam}`;
 
   return (
     <iframe

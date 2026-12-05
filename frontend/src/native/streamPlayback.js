@@ -1,3 +1,4 @@
+import { nativeFetch } from './httpClient';
 import { getPlatform } from './platform';
 
 let cachedTauriPort = null;
@@ -96,4 +97,78 @@ export async function launchCapacitorNativePlayer(stream, options = {}) {
     await cleanup();
     throw new Error(res.message || 'Native player failed to initialize');
   }
+}
+
+/**
+ * Custom hls.js loader backed by nativeFetch (CapacitorHttp) so Android/iOS
+ * bypass WebView CORS and send custom Referer/Origin/User-Agent headers.
+ */
+export function createCapacitorHlsLoader(customHeaders = {}) {
+  return class CapacitorHlsLoader {
+    constructor() {
+      this.aborted = false;
+      this.stats = {
+        aborted: false,
+        loaded: 0,
+        retry: 0,
+        total: 0,
+        chunkCount: 0,
+        bwEstimate: 0,
+        loading: { start: 0, first: 0, end: 0 },
+        parsing: { start: 0, end: 0 },
+        buffering: { start: 0, first: 0, end: 0 },
+      };
+    }
+
+    destroy() {
+      this.aborted = true;
+    }
+
+    abort() {
+      this.aborted = true;
+      this.stats.aborted = true;
+    }
+
+    async load(context, config, callbacks) {
+      this.aborted = false;
+      const now = performance.now();
+      this.stats.loading = { start: now, first: 0, end: 0 };
+
+      const headers = { ...(customHeaders || {}) };
+      if (context.rangeStart !== undefined && context.rangeEnd !== undefined) {
+        headers.Range = `bytes=${context.rangeStart}-${context.rangeEnd - 1}`;
+      }
+
+      const isBinary = context.responseType === 'arraybuffer';
+      try {
+        const res = await nativeFetch(context.url, {
+          headers,
+          responseType: isBinary ? 'arraybuffer' : undefined,
+          timeoutMs: config?.fragLoadPolicy?.default?.maxTimeToFirstByteMs || 15000,
+        });
+        if (this.aborted) return;
+
+        if (!res.ok && res.status !== 206) {
+          callbacks.onError({ code: res.status, text: res.statusText || `HTTP ${res.status}` }, context, res);
+          return;
+        }
+
+        const firstAt = performance.now();
+        const data = isBinary ? await res.arrayBuffer() : await res.text();
+        if (this.aborted) return;
+
+        const endAt = performance.now();
+        const size = data instanceof ArrayBuffer ? data.byteLength : String(data).length;
+        this.stats.loading.first = firstAt;
+        this.stats.loading.end = endAt;
+        this.stats.loaded = size;
+        this.stats.total = size;
+
+        callbacks.onSuccess({ url: res.url || context.url, data }, this.stats, context, res);
+      } catch (err) {
+        if (this.aborted) return;
+        callbacks.onError({ code: 0, text: err?.message || 'Network error' }, context, null);
+      }
+    }
+  };
 }

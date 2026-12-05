@@ -3,6 +3,7 @@ import Hls from 'hls.js';
 import { fetchOpenSubtitles, fetchSubtitleVtt, translateTexts } from '../api';
 import { getPlatform } from '../native/platform';
 import {
+  createCapacitorHlsLoader,
   hasCustomPlaybackHeaders,
   launchCapacitorNativePlayer,
   resolveDesktopPlaybackUrl,
@@ -339,6 +340,9 @@ export default function StreamPlayer({
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [isPip, setIsPip] = useState(false);
+  const [pipPos, setPipPos] = useState(null);
+  const pipDragRef = useRef(null);
+  const suppressPipClickRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const preFsZoomRef = useRef(null);
   const wasDomFsRef = useRef(false);
@@ -411,11 +415,22 @@ export default function StreamPlayer({
   const zoomMode = ZOOM_MODES[zoomIndex];
 
   useEffect(() => {
+    if (pipMode) return undefined;
     const prevHtmlOverflow = document.documentElement.style.overflow;
     const prevBodyOverflow = document.body.style.overflow;
     document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, [pipMode]);
 
+  useEffect(() => {
+    if (!pipMode) setPipPos(null);
+  }, [pipMode]);
+
+  useEffect(() => {
     function updateViewport() {
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -429,8 +444,6 @@ export default function StreamPlayer({
     window.addEventListener('orientationchange', updateViewport);
 
     return () => {
-      document.documentElement.style.overflow = prevHtmlOverflow;
-      document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('resize', updateViewport);
       window.removeEventListener('orientationchange', updateViewport);
       if (tapStateRef.current.timerId) clearTimeout(tapStateRef.current.timerId);
@@ -850,7 +863,8 @@ export default function StreamPlayer({
       };
     }
 
-    if (platform === 'capacitor' && hasCustomPlaybackHeaders(stream)) {
+    const isHlsStream = /\.m3u8(\?|$)/i.test(activeStreamUrl);
+    if (platform === 'capacitor' && !isHlsStream && hasCustomPlaybackHeaders(stream)) {
       setNativePlayerActive(true);
       setPlaybackUrl('');
       launchCapacitorNativePlayer(stream, {
@@ -976,9 +990,11 @@ export default function StreamPlayer({
     setHoverThumbUrl('');
 
     const isHls = /\.m3u8(\?|$)/i.test(activeStream.url);
+    const isCapacitor = getPlatform() === 'capacitor';
     if (isHls && Hls.isSupported()) {
       hls = new Hls({
-        enableWorker: true,
+        enableWorker: !isCapacitor,
+        ...(isCapacitor ? { loader: createCapacitorHlsLoader(activeStream.headers || {}) } : {}),
         startFragPrefetch: true,
         testBandwidth: false,
         lowLatencyMode: false,
@@ -1905,20 +1921,77 @@ export default function StreamPlayer({
     <div
       ref={overlayRef}
       className={stageClass}
+      style={
+        pipMode === 'mini' && pipPos
+          ? { left: `${pipPos.x}px`, top: `${pipPos.y}px`, right: 'auto', bottom: 'auto' }
+          : undefined
+      }
       role="dialog"
       aria-label={`Playing ${title}`}
       onMouseMove={() => {
         if (!viewportInfo.isMobile && !pipMode) bumpHud();
       }}
       onPointerDown={(e) => {
+        if (pipMode === 'mini' && !e.target.closest('.pv-mini-pip-btn')) {
+          const rect = overlayRef.current?.getBoundingClientRect();
+          if (rect) {
+            pipDragRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              origX: rect.left,
+              origY: rect.top,
+              width: rect.width,
+              height: rect.height,
+              moved: false,
+            };
+            suppressPipClickRef.current = false;
+            try {
+              overlayRef.current?.setPointerCapture?.(e.pointerId);
+            } catch {
+              // Ignore
+            }
+          }
+          return;
+        }
         if (!pipMode && (viewportInfo.isMobile || e.pointerType !== 'mouse')) {
           handleOverlaySwipeStart(e.clientX, e.clientY, e.target);
         }
       }}
+      onPointerMove={(e) => {
+        const drag = pipDragRef.current;
+        if (!drag || pipMode !== 'mini') return;
+        const dx = e.clientX - drag.startX;
+        const dy = e.clientY - drag.startY;
+        if (!drag.moved && Math.hypot(dx, dy) > 6) {
+          drag.moved = true;
+          suppressPipClickRef.current = true;
+        }
+        if (drag.moved) {
+          const maxX = Math.max(8, window.innerWidth - drag.width - 8);
+          const maxY = Math.max(8, window.innerHeight - drag.height - 8);
+          setPipPos({
+            x: Math.min(maxX, Math.max(8, Math.round(drag.origX + dx))),
+            y: Math.min(maxY, Math.max(8, Math.round(drag.origY + dy))),
+          });
+        }
+      }}
       onPointerUp={(e) => {
+        if (pipDragRef.current) {
+          try {
+            overlayRef.current?.releasePointerCapture?.(e.pointerId);
+          } catch {
+            // Ignore
+          }
+          pipDragRef.current = null;
+          return;
+        }
         if (!pipMode && (viewportInfo.isMobile || e.pointerType !== 'mouse')) {
           handleOverlaySwipeEnd(e.clientX, e.clientY);
         }
+      }}
+      onPointerCancel={() => {
+        pipDragRef.current = null;
       }}
     >
       {!pipMode && (
@@ -1954,6 +2027,10 @@ export default function StreamPlayer({
         className="pv-player-stage"
         onClick={() => {
           if (pipMode === 'mini') {
+            if (suppressPipClickRef.current) {
+              suppressPipClickRef.current = false;
+              return;
+            }
             onRestoreFromPip?.();
             return;
           }

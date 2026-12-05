@@ -798,9 +798,11 @@ export default function App() {
     const trimmed = query.trim();
     if (!trimmed) return;
 
-    playbackSessionRef.current += 1;
+    if (!pipModeRef.current) {
+      playbackSessionRef.current += 1;
+      setPlayerTarget(null);
+    }
     setSelectedTitle(null);
-    setPlayerTarget(null);
     setHasSearched(true);
     setSubmittedQuery(trimmed);
     setSearching(true);
@@ -931,14 +933,16 @@ export default function App() {
   }
 
   function handleGoHome() {
-    if (document.pictureInPictureElement) {
-      document.exitPictureInPicture?.().catch(() => {});
+    if (!pipModeRef.current) {
+      if (document.pictureInPictureElement) {
+        document.exitPictureInPicture?.().catch(() => {});
+      }
+      playbackSessionRef.current += 1;
+      setPipMode(null);
+      setPlayerTarget(null);
+      setStreams([]);
+      setLoadingStreams(false);
     }
-    playbackSessionRef.current += 1;
-    setPipMode(null);
-    setPlayerTarget(null);
-    setStreams([]);
-    setLoadingStreams(false);
     setSelectedTitle(null);
     setHasSearched(false);
     setQuery('');
@@ -956,8 +960,10 @@ export default function App() {
       setTimeout(() => searchInputRef.current?.focus(), 70);
       return;
     }
-    playbackSessionRef.current += 1;
-    setPlayerTarget(null);
+    if (!pipModeRef.current) {
+      playbackSessionRef.current += 1;
+      setPlayerTarget(null);
+    }
     setSelectedTitle(null);
     setHasSearched(false);
     setMobileSearchOpen(false);

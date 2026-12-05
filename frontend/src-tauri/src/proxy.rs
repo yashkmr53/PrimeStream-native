@@ -115,6 +115,49 @@ fn handle_request(
     }
 
     let url_str = request.url().to_string();
+    if url_str.starts_with("/trailer") {
+        let query = parse_query(&url_str);
+        let raw_key = query.get("v").cloned().unwrap_or_default();
+        let valid_key: String = raw_key
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if valid_key.is_empty() {
+            let resp = Response::from_string("Missing trailer key").with_status_code(StatusCode(400));
+            let _ = request.respond(resp);
+            return;
+        }
+        let html = format!(
+            r#"<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><style>html,body,iframe{{margin:0;padding:0;width:100%;height:100%;border:0;background:#000;overflow:hidden;}}</style></head>
+<body>
+<iframe id="yt" src="https://www.youtube-nocookie.com/embed/{key}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=0&playsinline=1&enablejsapi=1&origin=http://127.0.0.1:{port}" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+<script>
+var yt=document.getElementById('yt');
+window.addEventListener('message',function(e){{
+  if(e.source===window.parent&&yt&&yt.contentWindow){{
+    yt.contentWindow.postMessage(e.data,'*');
+  }}else if(yt&&e.source===yt.contentWindow&&window.parent){{
+    window.parent.postMessage(e.data,'*');
+  }}
+}});
+</script>
+</body>
+</html>"#,
+            key = valid_key,
+            port = port
+        );
+        let mut resp = Response::from_string(html).with_status_code(StatusCode(200));
+        resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap());
+        resp.add_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap());
+        for h in cors_headers() {
+            resp.add_header(h);
+        }
+        let _ = request.respond(resp);
+        return;
+    }
+
     if !url_str.starts_with("/proxy") {
         let resp = Response::from_string("Not found").with_status_code(StatusCode(404));
         let _ = request.respond(resp);
