@@ -814,9 +814,22 @@ export default function StreamPlayer({
 
   const [playbackUrl, setPlaybackUrl] = useState('');
   const [nativePlayerActive, setNativePlayerActive] = useState(false);
+  const activeStreamRef = useRef(activeStream);
+  activeStreamRef.current = activeStream;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const subtitleRef = useRef(subtitle);
+  subtitleRef.current = subtitle;
+  const initialTimeRef = useRef(initialTime);
+  initialTimeRef.current = initialTime;
+
+  const activeStreamUrl = activeStream?.url || '';
 
   useEffect(() => {
-    if (!activeStream?.url) {
+    const stream = activeStreamRef.current;
+    if (!activeStreamUrl || !stream) {
       setPlaybackUrl('');
       setNativePlayerActive(false);
       return undefined;
@@ -826,10 +839,10 @@ export default function StreamPlayer({
     const platform = getPlatform();
 
     if (platform === 'tauri') {
-      resolveDesktopPlaybackUrl(activeStream).then((resolved) => {
+      resolveDesktopPlaybackUrl(stream).then((resolved) => {
         if (!cancelled) {
           setNativePlayerActive(false);
-          setPlaybackUrl(resolved || activeStream.url);
+          setPlaybackUrl(resolved || activeStreamUrl);
         }
       });
       return () => {
@@ -837,28 +850,28 @@ export default function StreamPlayer({
       };
     }
 
-    if (platform === 'capacitor' && hasCustomPlaybackHeaders(activeStream)) {
+    if (platform === 'capacitor' && hasCustomPlaybackHeaders(stream)) {
       setNativePlayerActive(true);
       setPlaybackUrl('');
-      launchCapacitorNativePlayer(activeStream, {
-        title: title || '',
-        subtitle: subtitle || '',
-        startAtSec: initialTime || 0,
+      launchCapacitorNativePlayer(stream, {
+        title: titleRef.current || '',
+        subtitle: subtitleRef.current || '',
+        startAtSec: initialTimeRef.current || 0,
         onTimeUpdate: (sec) => {
-          if (onProgress && Number.isFinite(sec)) {
-            onProgress({ currentTime: sec, duration: 0 });
+          if (onProgressRef.current && Number.isFinite(sec)) {
+            onProgressRef.current({ currentTime: sec, duration: 0 });
           }
         },
         onExit: () => {
           if (!cancelled) {
             setNativePlayerActive(false);
-            onClose?.();
+            onCloseRef.current?.();
           }
         },
       }).catch(() => {
         if (!cancelled) {
           setNativePlayerActive(false);
-          setPlaybackUrl(activeStream.url);
+          setPlaybackUrl(activeStreamUrl);
         }
       });
       return () => {
@@ -867,9 +880,9 @@ export default function StreamPlayer({
     }
 
     setNativePlayerActive(false);
-    setPlaybackUrl(activeStream.url);
+    setPlaybackUrl(activeStreamUrl);
     return undefined;
-  }, [activeStream, title, subtitle, initialTime, onProgress, onClose]);
+  }, [activeStreamUrl]);
 
   const bumpHud = useCallback(() => {
     const v = videoRef.current;
@@ -1076,7 +1089,7 @@ export default function StreamPlayer({
       video.pause();
       video.removeAttribute('src');
     };
-  }, [activeStream, playbackUrl, activeIndex, isCurrentUnavailable]);
+  }, [activeStreamUrl, playbackUrl, nativePlayerActive, activeIndex, isCurrentUnavailable]);
 
   useEffect(() => {
     if (videoRef.current) {
