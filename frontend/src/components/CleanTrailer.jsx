@@ -10,6 +10,8 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
   const loopingRef = useRef(false);
   const afterLoopRef = useRef(false);
   const isPlayingRef = useRef(false);
+  const erroredRef = useRef(false);
+  const fallbackTimerRef = useRef(null);
   const mutedRef = useRef(muted);
   const onReadyChangeRef = useRef(onReadyChange);
 
@@ -43,6 +45,11 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
     loopingRef.current = false;
     afterLoopRef.current = false;
     isPlayingRef.current = false;
+    erroredRef.current = false;
+    if (fallbackTimerRef.current) {
+      clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
     onReadyChangeRef.current?.(false);
 
     let revealTimer = null;
@@ -129,6 +136,17 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
         return;
       }
 
+      if (msg?.event === 'onError') {
+        erroredRef.current = true;
+        clearRevealTimer();
+        if (fallbackTimerRef.current) {
+          clearTimeout(fallbackTimerRef.current);
+          fallbackTimerRef.current = null;
+        }
+        onReadyChangeRef.current?.(false);
+        return;
+      }
+
       if (msg?.event === 'infoDelivery' && typeof msg?.info?.duration === 'number' && msg.info.duration > 5) {
         durationRef.current = msg.info.duration;
       }
@@ -204,6 +222,10 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
       clearRevealTimer();
       if (handshakeTimer) clearInterval(handshakeTimer);
       if (loopDelayTimer) clearTimeout(loopDelayTimer);
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
     };
   }, [trailerKey]);
 
@@ -235,6 +257,15 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
         );
         sendCommand(mutedRef.current ? 'mute' : 'unMute');
         disableCaptions();
+        if (!connectedRef.current && !fallbackTimerRef.current && !erroredRef.current) {
+          fallbackTimerRef.current = setTimeout(() => {
+            fallbackTimerRef.current = null;
+            if (!revealedRef.current && !loopingRef.current && !erroredRef.current) {
+              revealedRef.current = true;
+              onReadyChangeRef.current?.(true);
+            }
+          }, 4600);
+        }
       }}
     />
   );
