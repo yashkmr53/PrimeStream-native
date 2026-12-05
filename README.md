@@ -5,7 +5,7 @@ Django DRF + Node.js + React PWA streaming web application.
 ## Local Setup
 
 1. Copy `.env.example` to `.env` and set `DJANGO_SECRET_KEY` and `TMDB_API_KEY`.
-2. Ensure your local `nuvio-plugin/` directory is present in the project root (ignored by Git).
+2. Ensure your local `nuvio-plugins/` directory is present in the project root (ignored by Git).
 3. Install backend & frontend dependencies:
    ```bash
    pip install -r backend/requirements.txt
@@ -21,7 +21,7 @@ Django DRF + Node.js + React PWA streaming web application.
 
 ## Deploy on Render (Free Web Service)
 
-1. Push this repository (without `.env` or `nuvio-plugin/`) to GitHub.
+1. Push this repository (without `.env` or `nuvio-plugins/`) to GitHub.
 2. In Render, choose **New + -> Blueprint** (or **Web Service -> Docker**) and connect the repository.
 3. In Render **Environment Variables**, set:
    - `TMDB_API_KEY`

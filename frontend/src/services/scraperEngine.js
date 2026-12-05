@@ -115,12 +115,92 @@ function getCompiledFactory(providerId, code, argNames) {
   return factory;
 }
 
-function customRequire(modName) {
+function createAxiosShim(tracedFetch) {
+  const buildUrlWithParams = (url, params) => {
+    if (!params || typeof params !== 'object') return url;
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null) qs.append(k, String(v));
+    }
+    const str = qs.toString();
+    if (!str) return url;
+    return `${url}${url.includes('?') ? '&' : '?'}${str}`;
+  };
+
+  const request = async (urlOrConfig, maybeConfig = {}) => {
+    const cfg = typeof urlOrConfig === 'string'
+      ? { ...maybeConfig, url: urlOrConfig }
+      : { ...(urlOrConfig || {}) };
+    const method = String(cfg.method || 'GET').toUpperCase();
+    const fullUrl = buildUrlWithParams(cfg.url || '', cfg.params);
+    const headers = { ...(cfg.headers || {}) };
+    let body = cfg.data ?? cfg.body;
+    if (body !== undefined && body !== null && typeof body === 'object' && !(body instanceof FormData) && !(body instanceof URLSearchParams)) {
+      if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) {
+        headers['Content-Type'] = 'application/json';
+      }
+      body = JSON.stringify(body);
+    }
+
+    const res = await tracedFetch(fullUrl, { method, headers, body });
+    const text = await res.text();
+    let data = text;
+    if (cfg.responseType === 'text') {
+      data = text;
+    } else {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+
+    const headersObj = {};
+    res.headers?.forEach?.((v, k) => {
+      headersObj[k] = v;
+    });
+
+    if (!res.ok) {
+      const err = new Error(`Request failed with status code ${res.status}`);
+      err.response = { status: res.status, statusText: res.statusText, data, headers: headersObj };
+      throw err;
+    }
+
+    return {
+      data,
+      status: res.status,
+      statusText: res.statusText || 'OK',
+      headers: headersObj,
+      config: cfg,
+    };
+  };
+
+  const axiosFn = (urlOrConfig, maybeConfig) => request(urlOrConfig, maybeConfig);
+  axiosFn.request = request;
+  axiosFn.get = (url, config = {}) => request({ ...config, url, method: 'GET' });
+  axiosFn.head = (url, config = {}) => request({ ...config, url, method: 'HEAD' });
+  axiosFn.delete = (url, config = {}) => request({ ...config, url, method: 'DELETE' });
+  axiosFn.post = (url, data, config = {}) => request({ ...config, url, data, method: 'POST' });
+  axiosFn.put = (url, data, config = {}) => request({ ...config, url, data, method: 'PUT' });
+  axiosFn.patch = (url, data, config = {}) => request({ ...config, url, data, method: 'PATCH' });
+  axiosFn.create = (defaults = {}) => createAxiosShim((u, init = {}) =>
+    tracedFetch(
+      defaults.baseURL && !/^https?:\/\//i.test(u) ? `${defaults.baseURL.replace(/\/+$/, '')}/${u.replace(/^\/+/, '')}` : u,
+      { ...init, headers: { ...(defaults.headers?.common || {}), ...(defaults.headers || {}), ...(init.headers || {}) } }
+    )
+  );
+  return axiosFn;
+}
+
+function customRequire(modName, axiosShim) {
   if (modName === 'cheerio' || modName === 'cheerio-without-node-native') {
     return cheerio;
   }
   if (modName === 'crypto-js') {
     return CryptoJS;
+  }
+  if (modName === 'axios' && axiosShim) {
+    return axiosShim;
   }
   throw new Error(`Unsupported module in on-device scraper sandbox: ${modName}`);
 }
@@ -134,6 +214,7 @@ export async function executeProviderCode(providerId, code, options = {}) {
   const logs = options.logs || [];
   const moduleObj = { exports: {} };
   const tracedFetch = createTracedFetch(trace, options.fetchTimeoutMs ?? 15000);
+  const axiosShim = createAxiosShim(tracedFetch);
 
   let resolvedTmdbKey = '';
   try {
@@ -153,9 +234,10 @@ export async function executeProviderCode(providerId, code, options = {}) {
   const sandboxEnv = {
     module: moduleObj,
     exports: moduleObj.exports,
-    require: customRequire,
+    require: (modName) => customRequire(modName, axiosShim),
     console: sandboxConsole,
     fetch: tracedFetch,
+    axios: axiosShim,
     Headers: globalThis.Headers,
     Request: globalThis.Request,
     Response: globalThis.Response,

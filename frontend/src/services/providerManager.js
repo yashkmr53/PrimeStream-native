@@ -1,21 +1,31 @@
 import { nativeFetch } from '../native/httpClient';
 import { getAppSettingsSync, idbGet, idbSet } from '../native/storage';
 
-const IDB_PROVIDERS_BUNDLE_KEY = 'primestream:provider-bundle:v2';
+const IDB_PROVIDERS_BUNDLE_KEY = 'primestream:provider-bundle:v3';
 const PROVIDERS_META_LOCAL_KEY = 'primestream:providers:v1';
 const AUTO_REFRESH_AGE_MS = 6 * 60 * 60 * 1000;
+
+export const DEFAULT_NUVIO_PLUGINS_REPOS = [
+  'https://eclipsia.codeberg.page/nuvio-plugin/',
+  'https://github.com/kaminarizz/Kamirama-Plugin',
+  'https://github.com/Abinanthankv/NuvioRepo',
+  'https://github.com/michat88/nuvio-providers',
+  'https://github.com/Gowaru/gowaru-nuvio-providers',
+  'https://github.com/Wekmed/nuvio',
+  'https://github.com/PirateZoro9/asura-providers',
+  'https://github.com/KennethJYS/Nuvio-Providers-Latino',
+  'https://github.com/adrianjael/pluggin-latino',
+  'https://github.com/saimuelbr/saimuel-nuvio-repo',
+  'https://github.com/mooncrown04/nuviotr',
+  'https://github.com/fmustafayaman/turkish-nuvio',
+  'https://codeberg.org/CENSORED/Nuvio-Plugin',
+];
 
 let memoryBundle = null;
 let inflightSync = null;
 
-export function resolveProviderBaseUrl(overrideUrl = '') {
-  const raw = String(
-    overrideUrl ||
-    getAppSettingsSync().providerRepoUrl ||
-    import.meta.env.VITE_PROVIDER_REPO_URL ||
-    ''
-  ).trim();
-
+export function resolveProviderBaseUrl(singleUrl = '') {
+  const raw = String(singleUrl || '').trim();
   if (!raw) return '';
 
   // Convert https://github.com/owner/repo(.git)?(/tree/branch)? -> https://raw.githubusercontent.com/owner/repo/branch/
@@ -28,7 +38,16 @@ export function resolveProviderBaseUrl(overrideUrl = '') {
     return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${cleanSub}`;
   }
 
-  // If user pasted direct manifest.json URL, strip manifest.json
+  // Convert https://codeberg.org/owner/repo(.git)? -> https://codeberg.org/owner/repo/raw/branch/main/
+  const cbMatch = raw.match(
+    /^https?:\/\/codeberg\.org\/([^/]+)\/([^/#?]+?)(?:\.git)?(?:\/src\/branch\/([^/#?]+)(?:\/(.*))?)?\/?$/i
+  );
+  if (cbMatch) {
+    const [, owner, repo, branch = 'main', subPath = ''] = cbMatch;
+    const cleanSub = subPath ? `${subPath.replace(/^\/+|\/+$/g, '')}/` : '';
+    return `https://codeberg.org/${owner}/${repo}/raw/branch/${branch}/${cleanSub}`;
+  }
+
   if (/\/manifest\.json(\?.*)?$/i.test(raw)) {
     return raw.replace(/manifest\.json(\?.*)?$/i, '');
   }
@@ -36,7 +55,31 @@ export function resolveProviderBaseUrl(overrideUrl = '') {
   return raw.endsWith('/') ? raw : `${raw}/`;
 }
 
-function normalizeProviderEntry(item, codeExists = true) {
+export function resolveProviderRepoList(overrideUrl = '') {
+  const raw = String(
+    overrideUrl ||
+    getAppSettingsSync().providerRepoUrl ||
+    import.meta.env.VITE_PROVIDER_REPO_URL ||
+    ''
+  ).trim();
+
+  const entries = raw
+    ? raw.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean)
+    : DEFAULT_NUVIO_PLUGINS_REPOS;
+
+  const seen = new Set();
+  const resolved = [];
+  for (const entry of entries) {
+    const base = resolveProviderBaseUrl(entry);
+    if (base && !seen.has(base)) {
+      seen.add(base);
+      resolved.push(base);
+    }
+  }
+  return resolved;
+}
+
+function normalizeProviderEntry(item, codeExists = true, repoBase = '') {
   return {
     id: item.id,
     name: item.name || item.id,
@@ -49,6 +92,7 @@ function normalizeProviderEntry(item, codeExists = true) {
     hasSettings: Boolean(item.hasSettings),
     fileExists: codeExists,
     filename: item.filename || '',
+    repoBase,
   };
 }
 
@@ -78,7 +122,7 @@ export async function getProviderSyncStatus() {
   return {
     count: Array.isArray(bundle?.providers) ? bundle.providers.length : 0,
     syncedAt: bundle?.syncedAt || null,
-    repoUrl: bundle?.repoUrl || resolveProviderBaseUrl(),
+    repoUrl: bundle?.repoUrl || resolveProviderRepoList().join(', '),
   };
 }
 
@@ -88,88 +132,117 @@ export async function getProviderScript(providerId) {
 }
 
 async function fetchTextSafe(url, headers = {}) {
-  const res = await nativeFetch(url, { headers, timeoutMs: 15000 });
+  const res = await nativeFetch(url, { headers, timeoutMs: 12000 });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} for ${url}`);
   }
   return res.text();
 }
 
+async function fetchManifestForBase(baseUrl) {
+  const candidates = [baseUrl];
+  if (/^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/main\/$/i.test(baseUrl)) {
+    candidates.push(baseUrl.replace(/\/main\/$/i, '/master/'));
+  }
+  if (/^https:\/\/codeberg\.org\/[^/]+\/[^/]+\/raw\/branch\/main\/$/i.test(baseUrl)) {
+    candidates.push(baseUrl.replace(/\/main\/$/i, '/master/'));
+    candidates.push(baseUrl.replace(/\/main\/$/i, '/pages/'));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const res = await nativeFetch(`${candidate}manifest.json`, { timeoutMs: 12000 });
+      if (res.ok) {
+        const manifest = await res.json();
+        return { baseUrl: candidate, manifest };
+      }
+    } catch {
+      // Try next branch
+    }
+  }
+  return null;
+}
+
+async function fetchProviderCode(baseUrl, item) {
+  const candidates = [];
+  const fn = String(item.filename || '').trim();
+  if (fn) {
+    if (/^https?:\/\//i.test(fn)) {
+      candidates.push(fn);
+    } else {
+      candidates.push(`${baseUrl}${fn.replace(/^\.?\//, '')}`);
+    }
+  }
+  candidates.push(`${baseUrl}providers/${item.id}.js`);
+  candidates.push(`${baseUrl}src/providers/${item.id}.js`);
+
+  const seen = new Set();
+  for (const url of candidates) {
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    try {
+      const code = await fetchTextSafe(url);
+      if (code && code.trim()) return code;
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
 export async function syncProviders({ force = false, repoUrlOverride = '' } = {}) {
   if (inflightSync && !force) return inflightSync;
 
   const run = async () => {
-    const baseUrl = resolveProviderBaseUrl(repoUrlOverride);
-    if (!baseUrl) {
+    const repoList = resolveProviderRepoList(repoUrlOverride);
+    if (!repoList.length) {
       const existing = await getProviderBundle();
       if (existing?.providers?.length) return existing;
-      throw new Error('Provider Repo URL is not configured. Add it in Settings or .env.local.');
+      throw new Error('Provider Repo URL is not configured.');
     }
 
     const existing = await getProviderBundle();
-    const manifestUrl = `${baseUrl}manifest.json`;
-    const reqHeaders = {};
-    if (!force && existing?.etag && existing?.repoUrl === baseUrl) {
-      reqHeaders['If-None-Match'] = existing.etag;
-    }
-
-    const manifestRes = await nativeFetch(manifestUrl, { headers: reqHeaders, timeoutMs: 15000 });
-    if (manifestRes.status === 304 && existing?.providers?.length) {
-      const refreshed = { ...existing, syncedAt: Date.now() };
-      memoryBundle = refreshed;
-      await idbSet(IDB_PROVIDERS_BUNDLE_KEY, refreshed);
-      return refreshed;
-    }
-
-    if (!manifestRes.ok) {
-      throw new Error(`Failed to fetch manifest.json (${manifestRes.status})`);
-    }
-
-    const manifest = await manifestRes.json();
-    const etag = manifestRes.headers?.get?.('etag') || '';
-    const scrapers = Array.isArray(manifest?.scrapers) ? manifest.scrapers : [];
-    const enabledScrapers = scrapers.filter((s) => s && s.id && s.enabled !== false);
-
     const scriptsById = { ...(existing?.scriptsById || {}) };
-    const providers = [];
+    const providerMap = new Map();
 
-    // Fetch provider JS modules in small concurrent batches
-    const CONCURRENCY = 8;
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < enabledScrapers.length) {
-        const item = enabledScrapers[cursor++];
-        const primaryUrl = `${baseUrl}providers/${item.id}.js`;
-        let code = null;
-        try {
-          code = await fetchTextSafe(primaryUrl);
-        } catch {
-          if (item.filename && /^https?:\/\//i.test(item.filename) && item.filename !== primaryUrl) {
-            try {
-              code = await fetchTextSafe(item.filename);
-            } catch {
-              code = null;
-            }
+    const manifestResults = await Promise.all(repoList.map((base) => fetchManifestForBase(base)));
+    const activeRepos = manifestResults.filter(Boolean);
+
+    if (!activeRepos.length) {
+      if (existing?.providers?.length) return existing;
+      throw new Error('Failed to fetch manifest.json from configured provider repos.');
+    }
+
+    for (const { baseUrl, manifest } of activeRepos) {
+      const scrapers = Array.isArray(manifest?.scrapers) ? manifest.scrapers : [];
+      const enabledScrapers = scrapers.filter((s) => s && s.id && s.enabled !== false);
+
+      const CONCURRENCY = 8;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < enabledScrapers.length) {
+          const item = enabledScrapers[cursor++];
+          if (providerMap.has(item.id) && scriptsById[item.id]) continue;
+          const code = await fetchProviderCode(baseUrl, item);
+          if (code) {
+            scriptsById[item.id] = code;
+          }
+          if (!providerMap.has(item.id) || code) {
+            providerMap.set(item.id, normalizeProviderEntry(item, Boolean(scriptsById[item.id]), baseUrl));
           }
         }
-        if (code) {
-          scriptsById[item.id] = code;
-        }
-        providers.push(normalizeProviderEntry(item, Boolean(scriptsById[item.id])));
-      }
-    };
+      };
 
-    await Promise.all(
-      Array.from({ length: Math.min(CONCURRENCY, Math.max(1, enabledScrapers.length)) }, () => worker())
-    );
+      await Promise.all(
+        Array.from({ length: Math.min(CONCURRENCY, Math.max(1, enabledScrapers.length)) }, () => worker())
+      );
+    }
 
-    providers.sort((a, b) => a.name.localeCompare(b.name));
+    const providers = Array.from(providerMap.values()).sort((a, b) => a.name.localeCompare(b.name));
 
     const nextBundle = {
-      repoUrl: baseUrl,
-      etag,
+      repoUrl: repoList.join(', '),
       syncedAt: Date.now(),
-      manifestVersion: manifest?.version || '',
       providers,
       scriptsById,
     };
@@ -199,7 +272,7 @@ export async function listProviders({ refresh = false } = {}) {
   const existing = await getProviderBundle();
   if (existing?.providers?.length) {
     const age = Date.now() - (existing.syncedAt || 0);
-    if (age > AUTO_REFRESH_AGE_MS && resolveProviderBaseUrl()) {
+    if (age > AUTO_REFRESH_AGE_MS && resolveProviderRepoList().length) {
       syncProviders({ force: false }).catch(() => {});
     }
     return existing.providers;

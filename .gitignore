@@ -5,7 +5,7 @@
 !frontend/.env.native
 
 # Scrapers / providers (kept local, not pushed to GitHub)
-nuvio-plugin/
+nuvio-plugins/
 backend/providers/
 
 # Python & Django
