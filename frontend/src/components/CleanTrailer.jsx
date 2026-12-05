@@ -264,7 +264,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
               revealedRef.current = true;
               onReadyChangeRef.current?.(true);
             }
-          }, 4600);
+          }, 2200);
         }
       }}
     />

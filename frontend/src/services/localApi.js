@@ -14,6 +14,9 @@ const HOME_CACHE_KEY = 'primestream:home-feed:v1';
 const detailsCache = new Map();
 const seasonCache = new Map();
 const subtitlesCache = new Map();
+const prefetchCache = new Map();
+const prefetchInflight = new Map();
+const PREFETCH_TTL_MS = 180_000;
 
 export function fetchHealth() {
   return Promise.resolve({
@@ -90,6 +93,53 @@ export async function fetchTmdbSeason(id, season = 1, apiKey = '') {
 
 export function runScraperTest(payload) {
   return runProvidersBatch(payload);
+}
+
+function prefetchKey({ tmdbId, mediaType = 'movie', season, episode }) {
+  return `${mediaType}:${tmdbId}:${mediaType === 'tv' ? season || 1 : ''}:${mediaType === 'tv' ? episode || 1 : ''}`;
+}
+
+export function getPrefetchedStreams(target) {
+  const key = prefetchKey(target);
+  const entry = prefetchCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > PREFETCH_TTL_MS) {
+    prefetchCache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+
+export function prefetchStreams({ providerIds, tmdbId, mediaType = 'movie', season, episode }) {
+  if (!tmdbId || !Array.isArray(providerIds) || !providerIds.length) return Promise.resolve(null);
+  const key = prefetchKey({ tmdbId, mediaType, season, episode });
+  const existing = getPrefetchedStreams({ tmdbId, mediaType, season, episode });
+  if (existing) return Promise.resolve(existing);
+  if (prefetchInflight.has(key)) return prefetchInflight.get(key);
+
+  const p = runProvidersBatch({
+    providerIds,
+    tmdbId,
+    mediaType,
+    season,
+    episode,
+    timeoutMs: 6000,
+    probeStreams: false,
+  })
+    .then((data) => {
+      const hasStreams = (data?.results || []).some((r) => r.streams?.length);
+      if (hasStreams) {
+        prefetchCache.set(key, { ts: Date.now(), data });
+      }
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      prefetchInflight.delete(key);
+    });
+
+  prefetchInflight.set(key, p);
+  return p;
 }
 
 export function probeStream(url, headers = {}) {

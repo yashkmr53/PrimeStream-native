@@ -4,6 +4,7 @@ import {
   fetchTmdbSeason,
   getCachedTmdbDetails,
   getCachedTmdbSeason,
+  prefetchStreams,
 } from '../api';
 import CleanTrailer from './CleanTrailer';
 import MediaShelf from './MediaShelf';
@@ -60,6 +61,29 @@ export default function TitleDetail({
     const t = setTimeout(() => setTrailerArmed(true), 350);
     return () => clearTimeout(t);
   }, [normalizedId, item.mediaType, trailerSuspended]);
+
+  useEffect(() => {
+    if (trailerSuspended || !providers?.length) return undefined;
+    const targetProviders =
+      selectedProvider && selectedProvider !== 'auto'
+        ? [selectedProvider]
+        : providers
+            .filter((p) => !p.supportedTypes?.length || p.supportedTypes.includes(item.mediaType))
+            .slice(0, 4)
+            .map((p) => p.id);
+    if (!targetProviders.length) return undefined;
+
+    const timer = setTimeout(() => {
+      prefetchStreams({
+        providerIds: targetProviders,
+        tmdbId: normalizedId,
+        mediaType: item.mediaType,
+        season: item.mediaType === 'tv' ? seasonNum || 1 : undefined,
+        episode: item.mediaType === 'tv' ? 1 : undefined,
+      });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [normalizedId, item.mediaType, seasonNum, providers, selectedProvider, trailerSuspended]);
 
   useEffect(() => {
     setReadyTrailerKey(null);

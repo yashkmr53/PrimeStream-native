@@ -1,9 +1,13 @@
 use std::collections::HashMap;
 use std::io::Read;
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 use tauri::State;
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use url::Url;
+
+type PlaylistCache = Arc<Mutex<HashMap<String, (Instant, String)>>>;
 
 pub struct ProxyPort(pub u16);
 
@@ -95,7 +99,12 @@ fn rewrite_m3u8(playlist: &str, base_url: &str, port: u16, encoded_headers: Opti
     lines.join("\n")
 }
 
-fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Client, port: u16) {
+fn handle_request(
+    request: tiny_http::Request,
+    client: &reqwest::blocking::Client,
+    port: u16,
+    playlist_cache: &PlaylistCache,
+) {
     if *request.method() == Method::Options {
         let mut resp = Response::empty(StatusCode(204));
         for h in cors_headers() {
@@ -126,6 +135,24 @@ fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Clien
     }
 
     let encoded_headers = query.get("headers").cloned();
+    let cache_key = format!("{}|{}", target_url, encoded_headers.as_deref().unwrap_or(""));
+    if let Ok(guard) = playlist_cache.lock() {
+        if let Some((ts, cached_body)) = guard.get(&cache_key) {
+            if ts.elapsed() < Duration::from_secs(15) {
+                let mut resp = Response::from_string(cached_body.clone()).with_status_code(StatusCode(200));
+                resp.add_header(
+                    Header::from_bytes(&b"Content-Type"[..], &b"application/vnd.apple.mpegurl; charset=utf-8"[..]).unwrap(),
+                );
+                resp.add_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap());
+                for h in cors_headers() {
+                    resp.add_header(h);
+                }
+                let _ = request.respond(resp);
+                return;
+            }
+        }
+    }
+
     let mut req_builder = client.get(&target_url);
 
     if let Some(ref raw_h) = encoded_headers {
@@ -174,6 +201,14 @@ fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Clien
     if is_playlist {
         let text = upstream.text().unwrap_or_default();
         let rewritten = rewrite_m3u8(&text, &final_url, port, encoded_headers.as_deref());
+        if status_code >= 200 && status_code < 300 {
+            if let Ok(mut guard) = playlist_cache.lock() {
+                if guard.len() > 64 {
+                    guard.clear();
+                }
+                guard.insert(cache_key, (Instant::now(), rewritten.clone()));
+            }
+        }
         let mut resp = Response::from_string(rewritten).with_status_code(StatusCode(status_code));
         resp.add_header(
             Header::from_bytes(&b"Content-Type"[..], &b"application/vnd.apple.mpegurl; charset=utf-8"[..]).unwrap(),
@@ -216,12 +251,14 @@ pub fn start_proxy_server() -> u16 {
         .timeout(std::time::Duration::from_secs(25))
         .build()
         .expect("Failed to build reqwest client");
+    let playlist_cache: PlaylistCache = Arc::new(Mutex::new(HashMap::new()));
 
     thread::spawn(move || {
         for request in server.incoming_requests() {
             let client_clone = client.clone();
+            let cache_clone = Arc::clone(&playlist_cache);
             thread::spawn(move || {
-                handle_request(request, &client_clone, port);
+                handle_request(request, &client_clone, port, &cache_clone);
             });
         }
     });

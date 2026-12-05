@@ -7,6 +7,7 @@ import {
   fetchTmdbSeason,
   getCachedHomeFeed,
   getCachedProviders,
+  getPrefetchedStreams,
   runScraperTest,
   searchTmdb,
 } from './api';
@@ -82,7 +83,7 @@ function updateProviderPerf(results) {
         perf[id] = {
           hits: prev.hits,
           misses: prev.misses + 1,
-          ewmaMs: Math.min(12000, Math.round(prev.ewmaMs * 1.15 + 400)),
+          ewmaMs: Math.min(15000, Math.round(prev.ewmaMs * 1.25 + 600)),
         };
       }
     }
@@ -278,7 +279,7 @@ export default function App() {
         episode: target.episode,
         targetTitle: target.title,
         timeoutMs: 6500,
-        probeStreams: true,
+        probeStreams: !replaceExisting,
         onProviderResult: (res) => {
           if (playbackSessionRef.current !== sessionId || streamedEarly || !replaceExisting) return;
           const quickStreams = (res.streams || []).map((s) => ({
@@ -453,14 +454,33 @@ export default function App() {
       const rest = queue.slice(5);
       setRemainingBatchProviders(rest);
 
+      const prefetched = selectedProviderRef.current === 'auto' ? getPrefetchedStreams(target) : null;
+      if (prefetched?.results?.length) {
+        const providerNames = new Map(providersRef.current.map((p) => [p.id, p.name]));
+        const cachedIncoming = prefetched.results
+          .flatMap((res) =>
+            (res.streams || []).map((s) => ({
+              ...s,
+              providerId: res.providerId,
+              providerName: providerNames.get(res.providerId) || res.providerId,
+            }))
+          )
+          .sort((a, b) => scoreStreamForBrowser(b) - scoreStreamForBrowser(a));
+        if (cachedIncoming.length) {
+          setStreams(cachedIncoming);
+          setActiveStreamIndex(0);
+          setLoadingStreams(false);
+          return;
+        }
+      }
+
       const found = await scanBatch(firstBatch, target, sessionId, true);
       if (playbackSessionRef.current !== sessionId) return;
 
-      const hasVerifiedHealthy = found.some((s) => s.probeOk === true);
-      if ((!found.length || !hasVerifiedHealthy) && rest.length && selectedProviderRef.current === 'auto') {
+      if (!found.length && rest.length && selectedProviderRef.current === 'auto') {
         const secondBatch = rest.slice(0, 6);
         setRemainingBatchProviders(rest.slice(6));
-        await scanBatch(secondBatch, target, sessionId, found.length === 0);
+        await scanBatch(secondBatch, target, sessionId, true);
       }
     },
     [buildProviderQueue, scanBatch]

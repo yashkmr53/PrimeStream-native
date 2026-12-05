@@ -967,8 +967,11 @@ export default function StreamPlayer({
       hls = new Hls({
         enableWorker: true,
         startFragPrefetch: true,
-        maxBufferLength: 20,
-        maxMaxBufferLength: 45,
+        testBandwidth: false,
+        lowLatencyMode: false,
+        maxBufferLength: 24,
+        maxMaxBufferLength: 60,
+        maxBufferHole: 0.5,
         capLevelToPlayerSize: true,
         startLevel: -1,
         abrEwmaDefaultEstimate: estimateConnectionBps(),

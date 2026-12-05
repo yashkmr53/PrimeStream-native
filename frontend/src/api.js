@@ -10,6 +10,8 @@ export {
   getCachedProviders,
   getCachedTmdbDetails,
   getCachedTmdbSeason,
+  getPrefetchedStreams,
+  prefetchStreams,
   probeStream,
   runScraperTest,
   searchTmdb,

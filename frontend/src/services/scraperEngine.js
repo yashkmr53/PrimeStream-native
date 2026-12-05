@@ -101,6 +101,19 @@ function createBufferShim() {
 }
 
 const BufferShim = createBufferShim();
+const compiledFactoryCache = new Map();
+
+function getCompiledFactory(providerId, code, argNames) {
+  const sig = `${code.length}:${code.slice(0, 64)}:${code.slice(-64)}`;
+  const cached = compiledFactoryCache.get(providerId);
+  if (cached && cached.sig === sig) {
+    return cached.factory;
+  }
+  // eslint-disable-next-line no-new-func
+  const factory = new Function(...argNames, `${code}\n//# sourceURL=provider-${providerId}.js`);
+  compiledFactoryCache.set(providerId, { sig, factory });
+  return factory;
+}
 
 function customRequire(modName) {
   if (modName === 'cheerio' || modName === 'cheerio-without-node-native') {
@@ -172,8 +185,7 @@ export async function executeProviderCode(providerId, code, options = {}) {
 
   const argNames = Object.keys(sandboxEnv);
   const argValues = Object.values(sandboxEnv);
-  // eslint-disable-next-line no-new-func
-  const factory = new Function(...argNames, `${code}\n//# sourceURL=provider-${providerId}.js`);
+  const factory = getCompiledFactory(providerId, code, argNames);
   factory(...argValues);
 
   return { exports: moduleObj.exports, trace, logs };
