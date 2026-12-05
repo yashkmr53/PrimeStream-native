@@ -1,10 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getAppSettings, saveAppSettings } from '../native/storage';
-import {
-  DEFAULT_NUVIO_PLUGINS_REPOS,
-  getProviderSyncStatus,
-  syncProviders,
-} from '../services/providerManager';
+import { getProviderSyncStatus, syncProviders } from '../services/providerManager';
 import { getAppVersionLabel } from '../updater';
 
 function formatSyncTime(ts) {
@@ -112,25 +108,18 @@ export default function SettingsModal({
           </label>
 
           <label className="pv-settings-field">
-            <span>Provider Repo URL(s) (comma-separated)</span>
+            <span>Extra Provider Repo URL(s) (optional, comma-separated)</span>
             <input
               type="text"
               value={providerRepoUrl}
               onChange={(e) => setProviderRepoUrl(e.target.value)}
-              placeholder="https://github.com/<owner>/<providers-repo>, ..."
+              placeholder="All 13 nuvio-plugins repos are synced automatically"
               autoComplete="off"
               spellCheck={false}
             />
           </label>
 
-          <div className="pv-settings-actions-row" style={{ gap: 8 }}>
-            <button
-              type="button"
-              className="pv-settings-secondary-btn"
-              onClick={() => setProviderRepoUrl(DEFAULT_NUVIO_PLUGINS_REPOS.join(', '))}
-            >
-              Use All 13 Nuvio-Plugins Repos
-            </button>
+          <div className="pv-settings-actions-row">
             <button type="submit" className="pv-settings-primary-btn" disabled={saving}>
               {saving ? 'Saving...' : 'Save Settings'}
             </button>

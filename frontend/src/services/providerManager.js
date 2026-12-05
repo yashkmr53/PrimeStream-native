@@ -1,7 +1,7 @@
 import { nativeFetch } from '../native/httpClient';
 import { getAppSettingsSync, idbGet, idbSet } from '../native/storage';
 
-const IDB_PROVIDERS_BUNDLE_KEY = 'primestream:provider-bundle:v3';
+const IDB_PROVIDERS_BUNDLE_KEY = 'primestream:provider-bundle:v4';
 const PROVIDERS_META_LOCAL_KEY = 'primestream:providers:v1';
 const AUTO_REFRESH_AGE_MS = 6 * 60 * 60 * 1000;
 const BLOCKED_PROVIDERS = new Set(['peachify']);
@@ -64,9 +64,12 @@ export function resolveProviderRepoList(overrideUrl = '') {
     ''
   ).trim();
 
-  const entries = raw
+  const customEntries = raw
     ? raw.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean)
-    : DEFAULT_NUVIO_PLUGINS_REPOS;
+    : [];
+
+  // Always include all built-in nuvio-plugins repos automatically alongside any custom repos
+  const entries = [...customEntries, ...DEFAULT_NUVIO_PLUGINS_REPOS];
 
   const seen = new Set();
   const resolved = [];
@@ -214,32 +217,34 @@ export async function syncProviders({ force = false, repoUrlOverride = '' } = {}
       throw new Error('Failed to fetch manifest.json from configured provider repos.');
     }
 
-    for (const { baseUrl, manifest } of activeRepos) {
-      const scrapers = Array.isArray(manifest?.scrapers) ? manifest.scrapers : [];
-      const enabledScrapers = scrapers.filter(
-        (s) => s && s.id && s.enabled !== false && !BLOCKED_PROVIDERS.has(String(s.id).toLowerCase())
-      );
+    await Promise.all(
+      activeRepos.map(async ({ baseUrl, manifest }) => {
+        const scrapers = Array.isArray(manifest?.scrapers) ? manifest.scrapers : [];
+        const enabledScrapers = scrapers.filter(
+          (s) => s && s.id && s.enabled !== false && !BLOCKED_PROVIDERS.has(String(s.id).toLowerCase())
+        );
 
-      const CONCURRENCY = 8;
-      let cursor = 0;
-      const worker = async () => {
-        while (cursor < enabledScrapers.length) {
-          const item = enabledScrapers[cursor++];
-          if (providerMap.has(item.id) && scriptsById[item.id]) continue;
-          const code = await fetchProviderCode(baseUrl, item);
-          if (code) {
-            scriptsById[item.id] = code;
+        const CONCURRENCY = 8;
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < enabledScrapers.length) {
+            const item = enabledScrapers[cursor++];
+            if (providerMap.has(item.id) && scriptsById[item.id]) continue;
+            const code = await fetchProviderCode(baseUrl, item);
+            if (code) {
+              scriptsById[item.id] = code;
+            }
+            if (!providerMap.has(item.id) || code) {
+              providerMap.set(item.id, normalizeProviderEntry(item, Boolean(scriptsById[item.id]), baseUrl));
+            }
           }
-          if (!providerMap.has(item.id) || code) {
-            providerMap.set(item.id, normalizeProviderEntry(item, Boolean(scriptsById[item.id]), baseUrl));
-          }
-        }
-      };
+        };
 
-      await Promise.all(
-        Array.from({ length: Math.min(CONCURRENCY, Math.max(1, enabledScrapers.length)) }, () => worker())
-      );
-    }
+        await Promise.all(
+          Array.from({ length: Math.min(CONCURRENCY, Math.max(1, enabledScrapers.length)) }, () => worker())
+        );
+      })
+    );
 
     const providers = Array.from(providerMap.values()).sort((a, b) => a.name.localeCompare(b.name));
 
