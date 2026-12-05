@@ -126,3 +126,58 @@ jobs:
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
+
+  ios:
+    name: Build iOS IPA (Unsigned for Sideload)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build bundle and sync Capacitor iOS
+        env:
+          VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY }}
+          VITE_PROVIDER_REPO_URL: ${{ secrets.VITE_PROVIDER_REPO_URL }}
+        run: |
+          npm run build
+          npx cap sync ios
+
+      - name: Build unsigned iOS .ipa
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios-build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          mkdir -p ios-ipa/Payload
+          cp -R ios-build/Build/Products/Release-iphoneos/App.app ios-ipa/Payload/App.app
+          (cd ios-ipa && zip -r ../PrimeStream-unsigned.ipa Payload)
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: primestream-ios-ipa
+          path: frontend/PrimeStream-unsigned.ipa
+
+      - name: Attach iOS IPA to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: frontend/PrimeStream-unsigned.ipa
