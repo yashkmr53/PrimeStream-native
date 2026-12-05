@@ -4,6 +4,7 @@ import { getAppSettingsSync, idbGet, idbSet } from '../native/storage';
 const IDB_PROVIDERS_BUNDLE_KEY = 'primestream:provider-bundle:v3';
 const PROVIDERS_META_LOCAL_KEY = 'primestream:providers:v1';
 const AUTO_REFRESH_AGE_MS = 6 * 60 * 60 * 1000;
+const BLOCKED_PROVIDERS = new Set(['peachify']);
 
 export const DEFAULT_NUVIO_PLUGINS_REPOS = [
   'https://eclipsia.codeberg.page/nuvio-plugin/',
@@ -215,7 +216,9 @@ export async function syncProviders({ force = false, repoUrlOverride = '' } = {}
 
     for (const { baseUrl, manifest } of activeRepos) {
       const scrapers = Array.isArray(manifest?.scrapers) ? manifest.scrapers : [];
-      const enabledScrapers = scrapers.filter((s) => s && s.id && s.enabled !== false);
+      const enabledScrapers = scrapers.filter(
+        (s) => s && s.id && s.enabled !== false && !BLOCKED_PROVIDERS.has(String(s.id).toLowerCase())
+      );
 
       const CONCURRENCY = 8;
       let cursor = 0;

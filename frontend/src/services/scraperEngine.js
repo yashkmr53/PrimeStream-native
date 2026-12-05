@@ -231,11 +231,7 @@ export async function executeProviderCode(providerId, code, options = {}) {
     debug: (...args) => logs.push({ level: 'debug', message: args.map(formatLogArg).join(' ') }),
   };
 
-  const sandboxEnv = {
-    module: moduleObj,
-    exports: moduleObj.exports,
-    require: (modName) => customRequire(modName, axiosShim),
-    console: sandboxConsole,
+  const sandboxGlobal = {
     fetch: tracedFetch,
     axios: axiosShim,
     Headers: globalThis.Headers,
@@ -259,10 +255,37 @@ export async function executeProviderCode(providerId, code, options = {}) {
     structuredClone: globalThis.structuredClone,
     CryptoJS,
     cheerio,
-    global: globalThis,
     process: { env: {} },
     TMDB_API_KEY: resolvedTmdbKey,
     SCRAPER_SETTINGS: options.settings || {},
+  };
+  sandboxGlobal.global = sandboxGlobal;
+  sandboxGlobal.globalThis = sandboxGlobal;
+
+  const sandboxEnv = {
+    module: moduleObj,
+    exports: moduleObj.exports,
+    require: (modName) => customRequire(modName, axiosShim),
+    console: sandboxConsole,
+    ...sandboxGlobal,
+    global: sandboxGlobal,
+    globalThis: sandboxGlobal,
+    window: undefined,
+    document: undefined,
+    self: undefined,
+    top: undefined,
+    parent: undefined,
+    frames: undefined,
+    location: undefined,
+    navigator: undefined,
+    localStorage: undefined,
+    sessionStorage: undefined,
+    indexedDB: undefined,
+    Capacitor: undefined,
+    __TAURI__: undefined,
+    __TAURI_INTERNALS__: undefined,
+    XMLHttpRequest: undefined,
+    WebSocket: undefined,
   };
 
   const argNames = Object.keys(sandboxEnv);
