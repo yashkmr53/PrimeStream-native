@@ -7,7 +7,7 @@
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:5173",
     "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build:native"
+    "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
@@ -42,9 +42,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY0ODgyMkY0NThFNzQyNzcKUldSM1F1ZFk5Q0tJOU9IUUdSV2dRK0lXSDRFeUM3aTVOQ2plWm9ybTIvR0t0UjRZVDcxMkd5a1QK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJEMThGRjIwNUZCM0E4M0IKUldRN3FMTmZJUDhZdlFhQXFySm5QRFlvQ2gyT0RKeVVyc09YLzZoZytyVFo4QnV0NVhqWVJrVWIK",
       "endpoints": [
-        "https://github.com/yashkmr53/PrimeStream/releases/latest/download/latest.json"
+        "https://github.com/yashkmr53/PrimeStream-native/releases/latest/download/latest.json"
       ]
     }
   }

@@ -3093,3 +3093,158 @@ select:focus-visible {
 .pv-app.pv-native-shell .atv-hero-img {
   animation: none !important;
 }
+
+/* Settings Modal */
+.pv-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(6, 10, 18, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+.pv-settings-card {
+  width: min(520px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 18px;
+  padding: 22px;
+  background: rgba(16, 22, 34, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f3f6fc;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.pv-settings-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.pv-settings-header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.pv-settings-sub {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: rgba(243, 246, 252, 0.65);
+}
+
+.pv-settings-close {
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pv-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pv-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: rgba(243, 246, 252, 0.85);
+}
+
+.pv-settings-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 12, 20, 0.85);
+  color: #fff;
+  font-size: 0.9rem;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.pv-settings-actions-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pv-settings-primary-btn,
+.pv-settings-secondary-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 15px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pv-settings-primary-btn {
+  background: #00a8e1;
+  color: #fff;
+}
+
+.pv-settings-secondary-btn {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  white-space: nowrap;
+}
+
+.pv-settings-primary-btn:disabled,
+.pv-settings-secondary-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pv-settings-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.pv-settings-row-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pv-settings-meta {
+  font-size: 0.8rem;
+  color: rgba(243, 246, 252, 0.65);
+  margin-top: 2px;
+}
+
+.pv-settings-feedback {
+  margin-top: 14px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+}
+
+.pv-settings-feedback.ok {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+
+.pv-settings-feedback.err {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}

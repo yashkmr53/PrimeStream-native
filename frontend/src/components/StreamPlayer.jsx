@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { fetchOpenSubtitles, translateTexts } from '../api';
-import { apiUrl, getPlatform } from '../apiConfig';
+import { fetchOpenSubtitles, fetchSubtitleVtt, translateTexts } from '../api';
+import { getPlatform } from '../native/platform';
+import {
+  hasCustomPlaybackHeaders,
+  launchCapacitorNativePlayer,
+  resolveDesktopPlaybackUrl,
+} from '../native/streamPlayback';
 import { setDesktopWindowFullscreen, setPlayerImmersive } from '../nativeImmersive';
 import {
   ArrowLeftIcon,
@@ -600,17 +605,14 @@ export default function StreamPlayer({
     return activeStream.subtitles
       .filter((s) => s && typeof s.url === 'string' && s.url.startsWith('http'))
       .map((s, idx) => {
-        const params = new URLSearchParams({ url: s.url, vtt: '1' });
-        if (activeStream.headers && Object.keys(activeStream.headers).length) {
-          params.set('headers', JSON.stringify(activeStream.headers));
-        }
         const meta = resolveSubtitleMeta(s.language || s.name || s.label || `Track ${idx + 1}`);
         return {
           key: `remote-${idx}`,
           label: meta.name,
           iso2: meta.iso2,
           badge: 'Embedded',
-          src: apiUrl(`/api/proxy/?${params.toString()}`),
+          url: s.url,
+          headers: activeStream.headers || {},
         };
       });
   }, [activeStream]);
@@ -642,14 +644,14 @@ export default function StreamPlayer({
 
   const openSubTracks = useMemo(() => {
     return openSubtitles.map((s, idx) => {
-      const params = new URLSearchParams({ url: s.url, vtt: '1' });
       const meta = resolveSubtitleMeta(s.languageName || s.label || s.lang, s.iso2);
       return {
         key: `os-${s.id || idx}`,
         label: meta.name,
         iso2: meta.iso2,
         badge: s.badge || 'OpenSubtitles',
-        src: apiUrl(`/api/proxy/?${params.toString()}`),
+        url: s.url,
+        headers: {},
       };
     });
   }, [openSubtitles]);
@@ -716,8 +718,7 @@ export default function StreamPlayer({
       return undefined;
     }
     let cancelled = false;
-    fetch(activeTrack.src)
-      .then((res) => (res.ok ? res.text() : ''))
+    fetchSubtitleVtt(activeTrack.url, activeTrack.headers)
       .then((vtt) => {
         if (!cancelled) setParsedCues(parseVttCues(vtt));
       })
@@ -811,14 +812,64 @@ export default function StreamPlayer({
     return translatedCacheRef.current.get(key) || '';
   }, [activeCue, activeSubKey, activeTrack, liveTranslateLang, translatedTick]);
 
-  const playbackUrl = useMemo(() => {
-    if (!activeStream) return '';
-    const params = new URLSearchParams({ url: activeStream.url });
-    if (activeStream.headers && Object.keys(activeStream.headers).length) {
-      params.set('headers', JSON.stringify(activeStream.headers));
+  const [playbackUrl, setPlaybackUrl] = useState('');
+  const [nativePlayerActive, setNativePlayerActive] = useState(false);
+
+  useEffect(() => {
+    if (!activeStream?.url) {
+      setPlaybackUrl('');
+      setNativePlayerActive(false);
+      return undefined;
     }
-    return apiUrl(`/api/proxy/?${params.toString()}`);
-  }, [activeStream]);
+
+    let cancelled = false;
+    const platform = getPlatform();
+
+    if (platform === 'tauri') {
+      resolveDesktopPlaybackUrl(activeStream).then((resolved) => {
+        if (!cancelled) {
+          setNativePlayerActive(false);
+          setPlaybackUrl(resolved || activeStream.url);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (platform === 'capacitor' && hasCustomPlaybackHeaders(activeStream)) {
+      setNativePlayerActive(true);
+      setPlaybackUrl('');
+      launchCapacitorNativePlayer(activeStream, {
+        title: title || '',
+        subtitle: episodeTitle || '',
+        startAtSec: initialResumeTime || 0,
+        onTimeUpdate: (sec) => {
+          if (onProgress && Number.isFinite(sec)) {
+            onProgress(sec, 0);
+          }
+        },
+        onExit: () => {
+          if (!cancelled) {
+            setNativePlayerActive(false);
+            onClose?.();
+          }
+        },
+      }).catch(() => {
+        if (!cancelled) {
+          setNativePlayerActive(false);
+          setPlaybackUrl(activeStream.url);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setNativePlayerActive(false);
+    setPlaybackUrl(activeStream.url);
+    return undefined;
+  }, [activeStream, title, episodeTitle, initialResumeTime, onProgress, onClose]);
 
   const bumpHud = useCallback(() => {
     const v = videoRef.current;
@@ -893,7 +944,7 @@ export default function StreamPlayer({
   }, [streams, activeIndex, unavailableMap, onSelectIndex]);
 
   useEffect(() => {
-    if (!activeStream || !videoRef.current || isCurrentUnavailable) return undefined;
+    if (!activeStream || !playbackUrl || nativePlayerActive || !videoRef.current || isCurrentUnavailable) return undefined;
     const video = videoRef.current;
     let hls = null;
     hlsRef.current = null;

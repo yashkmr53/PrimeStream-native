@@ -9,7 +9,9 @@ android {
 
 dependencies {
     implementation project(':capacitor-app')
+    implementation project(':capacitor-preferences')
     implementation project(':capgo-capacitor-updater')
+    implementation project(':capgo-capacitor-video-player')
 
 }
 

@@ -18,10 +18,12 @@ import TitleDetail from './components/TitleDetail';
 import StreamPlayer from './components/StreamPlayer';
 import MobileBottomNav from './components/MobileBottomNav';
 import UpdateBanner from './components/UpdateBanner';
-import { getPlatform } from './apiConfig';
+import SettingsModal from './components/SettingsModal';
+import { getPlatform } from './native/platform';
 import { checkForAppUpdate, notifyNativeAppReady } from './updater';
 import {
   getResumeTimeForItem,
+  hydrateNativeStorage,
   loadRecentWatched,
   loadWatchLater,
   removeRecentWatched,
@@ -204,6 +206,7 @@ export default function App() {
   const [updateStatusMsg, setUpdateStatusMsg] = useState('');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [homeCategory, setHomeCategory] = useState('home'); // 'home' | 'movies' | 'series'
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const searchInputRef = useRef(null);
@@ -567,7 +570,12 @@ export default function App() {
           if (active) setServerWaking(false);
           if (hadRetry && active) {
             setHomeLoading(true);
-            loadInitialData();
+            hydrateNativeStorage().then(() => {
+      if (!active) return;
+      setRecentWatched(loadRecentWatched());
+      setWatchlist(loadWatchLater());
+    });
+    loadInitialData();
           }
           break;
         } catch {
@@ -585,6 +593,11 @@ export default function App() {
       }
     };
 
+    hydrateNativeStorage().then(() => {
+      if (!active) return;
+      setRecentWatched(loadRecentWatched());
+      setWatchlist(loadWatchLater());
+    });
     loadInitialData();
     runHealthWakeLoop();
     notifyNativeAppReady();
@@ -951,6 +964,7 @@ export default function App() {
           onInstallApp={handleInstallApp}
           onCheckUpdates={handleCheckUpdates}
           checkingUpdates={checkingUpdates}
+          onOpenSettings={() => setSettingsOpen(true)}
           searchInputRef={searchInputRef}
           mobileSearchOpen={mobileSearchOpen}
           setMobileSearchOpen={setMobileSearchOpen}
@@ -1091,6 +1105,24 @@ export default function App() {
         videoActive={Boolean(playerTarget && !pipMode)}
         onApply={handleApplyUpdate}
         onDismiss={handleDismissUpdate}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSettingsSaved={() => {
+          fetchHomeFeed()
+            .then((feed) => setHomeFeed({ featured: feed.featured || [], shelves: feed.shelves || [] }))
+            .catch(() => {});
+        }}
+        onProvidersSynced={(nextProviders) => {
+          if (Array.isArray(nextProviders) && nextProviders.length) {
+            setProviders(nextProviders);
+          }
+        }}
+        onCheckUpdates={handleCheckUpdates}
+        checkingUpdates={checkingUpdates}
+        updateStatusMessage={updateStatusMsg}
       />
     </div>
   );

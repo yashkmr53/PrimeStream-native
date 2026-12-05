@@ -36,9 +36,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build native bundle and sync Capacitor Android
+      - name: Build bundle and sync Capacitor Android
         run: |
-          npm run build:native
+          npm run build
           npx cap sync android
 
       - name: Make Gradle wrapper executable

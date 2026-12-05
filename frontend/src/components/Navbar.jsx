@@ -1,5 +1,5 @@
-import { ArrowLeftIcon, DownloadIcon, PlayIcon, RotateIcon, SearchIcon } from './Icons';
-import { getPlatform } from '../apiConfig';
+import { ArrowLeftIcon, DownloadIcon, PlayIcon, RotateIcon, SearchIcon, SlidersIcon } from './Icons';
+import { getPlatform } from '../native/platform';
 
 export default function Navbar({
   query,
@@ -12,6 +12,7 @@ export default function Navbar({
   onInstallApp,
   onCheckUpdates,
   checkingUpdates,
+  onOpenSettings,
   searchInputRef,
   mobileSearchOpen,
   setMobileSearchOpen,
@@ -110,6 +111,18 @@ export default function Navbar({
               title="Install PrimeStream"
             >
               <DownloadIcon size={16} />
+            </button>
+          )}
+
+          {onOpenSettings && (
+            <button
+              type="button"
+              className="pv-glass-btn pv-glass-icon-btn"
+              onClick={onOpenSettings}
+              aria-label="Open Settings"
+              title="Settings"
+            >
+              <SlidersIcon size={15} />
             </button>
           )}
 

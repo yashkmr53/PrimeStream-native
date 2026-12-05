@@ -1,7 +1,16 @@
+import { hydrateNativeKeyToLocal, syncLocalKeyToNative } from './native/storage';
+
 const RECENT_KEY = 'primestream_recent_v1';
 const WATCHLIST_KEY = 'primestream_watchlist_v1';
 const MAX_RECENT = 20;
 const MAX_WATCHLIST = 60;
+
+export async function hydrateNativeStorage() {
+  await Promise.all([
+    hydrateNativeKeyToLocal(RECENT_KEY),
+    hydrateNativeKeyToLocal(WATCHLIST_KEY),
+  ]);
+}
 
 function normalizeType(mediaType) {
   return mediaType === 'tv' ? 'tv' : 'movie';
@@ -20,6 +29,7 @@ function readList(key) {
 function writeList(key, items) {
   try {
     localStorage.setItem(key, JSON.stringify(items));
+    syncLocalKeyToNative(key);
   } catch {
     // Ignore storage quota or private-mode failures
   }

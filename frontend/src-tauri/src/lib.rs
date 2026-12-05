@@ -1,7 +1,14 @@
+mod proxy;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  let proxy_port = proxy::start_proxy_server();
+
   let mut builder = tauri::Builder::default()
-    .plugin(tauri_plugin_process::init());
+    .manage(proxy::ProxyPort(proxy_port))
+    .invoke_handler(tauri::generate_handler![proxy::get_proxy_port])
+    .plugin(tauri_plugin_process::init())
+    .plugin(tauri_plugin_http::init());
 
   #[cfg(desktop)]
   {

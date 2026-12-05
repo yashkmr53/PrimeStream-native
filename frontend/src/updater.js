@@ -1,4 +1,8 @@
-import { apiUrl, getPlatform } from './apiConfig';
+import { nativeFetch } from './native/httpClient';
+import { getPlatform } from './native/platform';
+
+const MOBILE_OTA_MANIFEST_URL =
+  'https://github.com/yashkmr53/PrimeStream-native/releases/download/ota-latest/mobile-ota.json';
 
 export async function notifyNativeAppReady() {
   if (getPlatform() !== 'capacitor') return;
@@ -10,24 +14,52 @@ export async function notifyNativeAppReady() {
   }
 }
 
-async function fetchManifestWithRetry(url, maxAttempts = 3) {
+export async function getAppVersionLabel() {
+  const platform = getPlatform();
+  if (platform === 'capacitor') {
+    try {
+      const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
+      const cur = await CapacitorUpdater.current().catch(() => null);
+      if (cur?.bundle?.version) return cur.bundle.version;
+    } catch {
+      // Ignore
+    }
+    try {
+      const { App } = await import('@capacitor/app');
+      const info = await App.getInfo();
+      return info?.version || '1.0.0';
+    } catch {
+      return '1.0.0';
+    }
+  }
+  if (platform === 'tauri') {
+    try {
+      const { getVersion } = await import('@tauri-apps/api/app');
+      return await getVersion();
+    } catch {
+      return '0.1.0';
+    }
+  }
+  return 'web';
+}
+
+async function fetchManifestWithRetry(url, maxAttempts = 2) {
   let lastError;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 18000);
     try {
-      const res = await fetch(url, { cache: 'no-store', signal: controller.signal });
-      clearTimeout(timer);
+      const res = await nativeFetch(url, {
+        headers: { 'Cache-Control': 'no-cache' },
+        timeoutMs: 15000,
+      });
       if ([502, 503, 504].includes(res.status) && attempt < maxAttempts - 1) {
-        await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
         continue;
       }
       return res;
     } catch (err) {
-      clearTimeout(timer);
       lastError = err;
       if (attempt < maxAttempts - 1) {
-        await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
       }
     }
   }
@@ -47,7 +79,7 @@ export async function checkForAppUpdate() {
 
   if (platform === 'capacitor') {
     try {
-      const res = await fetchManifestWithRetry(apiUrl('/api/app-update/'));
+      const res = await fetchManifestWithRetry(`${MOBILE_OTA_MANIFEST_URL}?t=${Date.now()}`);
       if (!res.ok) {
         return {
           supported: true,
@@ -58,8 +90,7 @@ export async function checkForAppUpdate() {
       }
       const manifest = await res.json();
       const targetVersion = String(manifest?.version || '').trim();
-      const rawUrl = String(manifest?.url || '').trim();
-      const bundleUrl = rawUrl.startsWith('/') ? apiUrl(rawUrl) : rawUrl;
+      const bundleUrl = String(manifest?.url || '').trim();
       const checksum = String(manifest?.sha256 || '').trim();
       if (!targetVersion || !bundleUrl) {
         return {
@@ -84,13 +115,8 @@ export async function checkForAppUpdate() {
         };
       }
 
-      const downloadOptions = {
-        url: bundleUrl,
-        version: targetVersion,
-      };
-      if (checksum) {
-        downloadOptions.checksum = checksum;
-      }
+      const downloadOptions = { url: bundleUrl, version: targetVersion };
+      if (checksum) downloadOptions.checksum = checksum;
       const bundle = await CapacitorUpdater.download(downloadOptions);
 
       return {
@@ -102,6 +128,9 @@ export async function checkForAppUpdate() {
         message: 'New update ready — Refresh',
         applyUpdate: async () => {
           await CapacitorUpdater.set({ id: bundle.id });
+          if (typeof CapacitorUpdater.reload === 'function') {
+            await CapacitorUpdater.reload();
+          }
         },
       };
     } catch (err) {

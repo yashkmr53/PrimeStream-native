@@ -9,6 +9,9 @@
     "contentInset": "never"
   },
   "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
     "SystemBars": {
       "insetsHandling": "disable",
       "style": "DARK"

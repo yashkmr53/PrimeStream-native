@@ -1,0 +1,230 @@
+use std::collections::HashMap;
+use std::io::Read;
+use std::thread;
+use tauri::State;
+use tiny_http::{Header, Method, Response, Server, StatusCode};
+use url::Url;
+
+pub struct ProxyPort(pub u16);
+
+#[tauri::command]
+pub fn get_proxy_port(state: State<'_, ProxyPort>) -> u16 {
+    state.0
+}
+
+fn cors_headers() -> Vec<Header> {
+    vec![
+        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+        Header::from_bytes(&b"Access-Control-Allow-Methods"[..], &b"GET, HEAD, OPTIONS"[..]).unwrap(),
+        Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"*"[..]).unwrap(),
+    ]
+}
+
+fn parse_query(raw_url: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Some(pos) = raw_url.find('?') else {
+        return map;
+    };
+    let qs = &raw_url[pos + 1..];
+    for (k, v) in url::form_urlencoded::parse(qs.as_bytes()) {
+        map.insert(k.into_owned(), v.into_owned());
+    }
+    map
+}
+
+fn build_proxy_url(port: u16, target: &str, encoded_headers: Option<&str>) -> String {
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    ser.append_pair("url", target);
+    if let Some(h) = encoded_headers {
+        if !h.is_empty() {
+            ser.append_pair("headers", h);
+        }
+    }
+    format!("http://127.0.0.1:{}/proxy?{}", port, ser.finish())
+}
+
+fn rewrite_uri_attributes(line: &str, base: &Url, port: u16, encoded_headers: Option<&str>) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(idx) = rest.find("URI=\"") {
+        let before = &rest[..idx + 5];
+        out.push_str(before);
+        let after = &rest[idx + 5..];
+        if let Some(end_quote) = after.find('"') {
+            let raw_uri = &after[..end_quote];
+            let abs = base
+                .join(raw_uri)
+                .map(|u| u.to_string())
+                .unwrap_or_else(|_| raw_uri.to_string());
+            out.push_str(&build_proxy_url(port, &abs, encoded_headers));
+            out.push('"');
+            rest = &after[end_quote + 1..];
+        } else {
+            out.push_str(after);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn rewrite_m3u8(playlist: &str, base_url: &str, port: u16, encoded_headers: Option<&str>) -> String {
+    let Ok(base) = Url::parse(base_url) else {
+        return playlist.to_string();
+    };
+    let mut lines = Vec::new();
+    for line in playlist.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            lines.push(line.to_string());
+        } else if trimmed.starts_with('#') {
+            if trimmed.contains("URI=\"") {
+                lines.push(rewrite_uri_attributes(line, &base, port, encoded_headers));
+            } else {
+                lines.push(line.to_string());
+            }
+        } else {
+            let abs = base
+                .join(trimmed)
+                .map(|u| u.to_string())
+                .unwrap_or_else(|_| trimmed.to_string());
+            lines.push(build_proxy_url(port, &abs, encoded_headers));
+        }
+    }
+    lines.join("\n")
+}
+
+fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Client, port: u16) {
+    if *request.method() == Method::Options {
+        let mut resp = Response::empty(StatusCode(204));
+        for h in cors_headers() {
+            resp.add_header(h);
+        }
+        let _ = request.respond(resp);
+        return;
+    }
+
+    let url_str = request.url().to_string();
+    if !url_str.starts_with("/proxy") {
+        let resp = Response::from_string("Not found").with_status_code(StatusCode(404));
+        let _ = request.respond(resp);
+        return;
+    }
+
+    let query = parse_query(&url_str);
+    let Some(target_url) = query.get("url").cloned() else {
+        let resp = Response::from_string("Missing url parameter").with_status_code(StatusCode(400));
+        let _ = request.respond(resp);
+        return;
+    };
+
+    if !target_url.starts_with("http://") && !target_url.starts_with("https://") {
+        let resp = Response::from_string("Invalid url scheme").with_status_code(StatusCode(400));
+        let _ = request.respond(resp);
+        return;
+    }
+
+    let encoded_headers = query.get("headers").cloned();
+    let mut req_builder = client.get(&target_url);
+
+    if let Some(ref raw_h) = encoded_headers {
+        if let Ok(parsed) = serde_json::from_str::<HashMap<String, String>>(raw_h) {
+            for (k, v) in parsed {
+                let lower = k.to_lowercase();
+                if lower == "host" || lower == "content-length" || lower == "connection" {
+                    continue;
+                }
+                req_builder = req_builder.header(&k, &v);
+            }
+        }
+    }
+
+    for h in request.headers() {
+        if h.field.equiv("Range") {
+            req_builder = req_builder.header("Range", h.value.as_str());
+        }
+    }
+
+    let upstream = match req_builder.send() {
+        Ok(r) => r,
+        Err(err) => {
+            let mut resp = Response::from_string(format!("Proxy upstream error: {err}"))
+                .with_status_code(StatusCode(502));
+            for h in cors_headers() {
+                resp.add_header(h);
+            }
+            let _ = request.respond(resp);
+            return;
+        }
+    };
+
+    let status_code = upstream.status().as_u16();
+    let final_url = upstream.url().to_string();
+    let content_type = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+
+    let path_part = final_url.split('?').next().unwrap_or(&final_url).to_lowercase();
+    let is_playlist = content_type.to_lowercase().contains("mpegurl") || path_part.ends_with(".m3u8");
+
+    if is_playlist {
+        let text = upstream.text().unwrap_or_default();
+        let rewritten = rewrite_m3u8(&text, &final_url, port, encoded_headers.as_deref());
+        let mut resp = Response::from_string(rewritten).with_status_code(StatusCode(status_code));
+        resp.add_header(
+            Header::from_bytes(&b"Content-Type"[..], &b"application/vnd.apple.mpegurl; charset=utf-8"[..]).unwrap(),
+        );
+        resp.add_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap());
+        for h in cors_headers() {
+            resp.add_header(h);
+        }
+        let _ = request.respond(resp);
+        return;
+    }
+
+    let content_len = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok());
+
+    let mut headers = cors_headers();
+    if let Ok(h) = Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()) {
+        headers.push(h);
+    }
+    for name in ["Content-Range", "Accept-Ranges"] {
+        if let Some(val) = upstream.headers().get(name).and_then(|v| v.to_str().ok()) {
+            if let Ok(h) = Header::from_bytes(name.as_bytes(), val.as_bytes()) {
+                headers.push(h);
+            }
+        }
+    }
+
+    let reader: Box<dyn Read + Send> = Box::new(upstream);
+    let resp = Response::new(StatusCode(status_code), headers, reader, content_len, None);
+    let _ = request.respond(resp);
+}
+
+pub fn start_proxy_server() -> u16 {
+    let server = Server::http("127.0.0.1:0").expect("Failed to bind local stream proxy");
+    let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(25))
+        .build()
+        .expect("Failed to build reqwest client");
+
+    thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let client_clone = client.clone();
+            thread::spawn(move || {
+                handle_request(request, &client_clone, port);
+            });
+        }
+    });
+
+    port
+}
