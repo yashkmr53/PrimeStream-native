@@ -10,20 +10,16 @@ public final class ImmersiveState: ObservableObject {
 }
 
 public final class PrimeStreamBridgeViewController: CAPBridgeViewController {
-    override open func capacitorDidLoad() {
+    override public func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(ImmersiveModePlugin())
     }
 
-    override open var prefersStatusBarHidden: Bool {
+    override public var prefersStatusBarHidden: Bool {
         ImmersiveState.shared.isImmersive || super.prefersStatusBarHidden
     }
 
-    override open var prefersHomeIndicatorAutoHidden: Bool {
-        ImmersiveState.shared.isImmersive || super.prefersHomeIndicatorAutoHidden
-    }
-
-    override open var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+    override public var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if ImmersiveState.shared.lockLandscape && UIDevice.current.userInterfaceIdiom == .phone {
             return .landscape
         }
