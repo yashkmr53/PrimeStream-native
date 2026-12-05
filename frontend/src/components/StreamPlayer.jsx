@@ -2281,16 +2281,13 @@ export default function StreamPlayer({
             </div>
           </div>
           <div className="pv-sources-strip">
-            {enrichedStreams.map((s) => {
-              const reason = unavailableMap[s.idx];
-              return (
+            {enrichedStreams
+              .filter((s) => !unavailableMap[s.idx])
+              .map((s) => (
                 <button
                   key={`${s.providerId}-${s.idx}`}
                   type="button"
-                  disabled={Boolean(reason)}
-                  className={`pv-source-pill ${s.idx === activeIndex && !reason ? 'active' : ''} ${
-                    reason ? 'unavailable' : ''
-                  }`}
+                  className={`pv-source-pill ${s.idx === activeIndex ? 'active' : ''}`}
                   onClick={() => {
                     onSelectIndex(s.idx);
                     setOpenMenu(null);
@@ -2298,10 +2295,8 @@ export default function StreamPlayer({
                 >
                   {s.latencyMs != null && s.probeOk ? `${s.latencyMs}ms • ` : ''}
                   {s.qualityLabel} • {s.languageLabel} • {s.providerName || s.providerId}
-                  {reason ? ` (${reason})` : ''}
                 </button>
-              );
-            })}
+              ))}
           </div>
         </div>
       )}
@@ -2737,7 +2732,7 @@ export default function StreamPlayer({
                 title="Change stream"
               >
                 <LayersIcon size={13} />
-                <span>{streams.length}</span>
+                <span>{enrichedStreams.filter((s) => !unavailableMap[s.idx]).length}</span>
               </button>
 
               <button
