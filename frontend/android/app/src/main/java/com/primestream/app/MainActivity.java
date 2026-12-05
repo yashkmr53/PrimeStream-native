@@ -37,8 +37,10 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         configureDisplayCutoutAndEdgeToEdge();
+        applySystemBarsVisibility(false);
         installInsetsCssBridge();
         if (bridge != null && bridge.getWebView() != null) {
+            bridge.getWebView().setBackgroundColor(Color.parseColor("#0b1118"));
             bridge.getWebView().setOverScrollMode(View.OVER_SCROLL_NEVER);
         }
     }
