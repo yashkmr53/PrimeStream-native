@@ -3021,46 +3021,7 @@ select:focus-visible {
   content-visibility: hidden;
 }
 
-/* Native mobile / touch GPU performance tuning: eliminate costly offscreen backdrop-filter blurs */
 @media (pointer: coarse), (max-width: 1023px) {
-  .pv-nav,
-  .atv-pill-badge,
-  .atv-arrow,
-  .atv-mute-btn,
-  .atv-shelf-arrow,
-  .pv-glass-btn,
-  .pv-glass-pill,
-  .pv-season-select,
-  .atv-secondary-btn,
-  .pv-glass-bar,
-  .pv-floating-drawer,
-  .pv-sub-popover,
-  .pv-caption-overlay.hud-open,
-  .pv-mobile-circle-btn,
-  .pv-mobile-bottom-nav,
-  .mac-glass {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-  }
-
-  .pv-nav,
-  .pv-mobile-bottom-nav,
-  .pv-glass-bar,
-  .pv-floating-drawer,
-  .pv-sub-popover,
-  .mac-glass {
-    background: rgba(14, 21, 32, 0.92) !important;
-  }
-
-  .pv-glass-btn,
-  .pv-glass-pill,
-  .pv-season-select,
-  .atv-secondary-btn,
-  .atv-mute-btn,
-  .pv-mobile-circle-btn {
-    background: rgba(18, 27, 40, 0.86) !important;
-  }
-
   .pv-hero-logo,
   .pv-player-logo,
   .pv-player-logo-bl {

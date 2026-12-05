@@ -69,7 +69,8 @@ export default function TitleDetail({
         ? [selectedProvider]
         : providers
             .filter((p) => !p.supportedTypes?.length || p.supportedTypes.includes(item.mediaType))
-            .slice(0, 4)
+            .filter((p) => p.id !== 'brellor')
+            .slice(0, 6)
             .map((p) => p.id);
     if (!targetProviders.length) return undefined;
 

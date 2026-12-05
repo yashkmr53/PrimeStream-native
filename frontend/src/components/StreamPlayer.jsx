@@ -287,6 +287,7 @@ export default function StreamPlayer({
   subtitle,
   logoUrl,
   mediaType,
+  runtime = 0,
   season,
   episode,
   episodes = [],
@@ -2141,6 +2142,14 @@ export default function StreamPlayer({
               setVideoReady(false);
               setVideoBuffering(true);
               markUnavailableAndAdvance(activeIndex, '< 5 min');
+              return;
+            }
+            const maxAllowedSec = runtime > 20 ? Math.max(runtime * 60 * 2.2, 5 * 3600) : 5 * 3600;
+            const remainingSources = streams.filter((_, i) => !unavailableRef.current[i]).length;
+            if (Number.isFinite(dur) && dur > maxAllowedSec && remainingSources > 1) {
+              setVideoReady(false);
+              setVideoBuffering(true);
+              markUnavailableAndAdvance(activeIndex, 'Duration mismatch');
               return;
             }
             if (seamlessSeekRef.current > 1 && (!Number.isFinite(dur) || dur <= 0 || seamlessSeekRef.current < dur - 5)) {

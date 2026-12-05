@@ -34,20 +34,20 @@ import {
 } from './storage';
 
 const PRIORITY_PROVIDERS = [
-  'brellor',
-  'haylox',
+  'tyvrel',
   'fendrix',
   'karnis',
-  'evyrith',
   'maelith',
   'nyxora',
   'esvyl',
   'fastrion',
-  'tyvrel',
   'zevran',
   'mavonyx',
   'vornix',
   'jyniq',
+  'evyrith',
+  'haylox',
+  'brellor',
 ];
 
 const PROVIDER_PERF_KEY = 'primestream_provider_perf_v1';
@@ -463,8 +463,8 @@ export default function App() {
       }
 
       const queue = buildProviderQueue(target.mediaType);
-      const firstBatch = queue.slice(0, 5);
-      const rest = queue.slice(5);
+      const firstBatch = queue.slice(0, 8);
+      const rest = queue.slice(8);
       setRemainingBatchProviders(rest);
 
       const prefetched = selectedProviderRef.current === 'auto' ? getPrefetchedStreams(target) : null;
@@ -1143,6 +1143,7 @@ export default function App() {
           subtitle={playerTarget.subtitle}
           logoUrl={playerTarget.logoUrl}
           mediaType={playerTarget.mediaType}
+          runtime={playerTarget.runtime || 0}
           season={playerTarget.season}
           episode={playerTarget.episode}
           episodes={playerEpisodes}
