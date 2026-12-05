@@ -842,8 +842,8 @@ export default function StreamPlayer({
       setPlaybackUrl('');
       launchCapacitorNativePlayer(activeStream, {
         title: title || '',
-        subtitle: episodeTitle || '',
-        startAtSec: initialResumeTime || 0,
+        subtitle: subtitle || '',
+        startAtSec: initialTime || 0,
         onTimeUpdate: (sec) => {
           if (onProgress && Number.isFinite(sec)) {
             onProgress(sec, 0);
@@ -869,7 +869,7 @@ export default function StreamPlayer({
     setNativePlayerActive(false);
     setPlaybackUrl(activeStream.url);
     return undefined;
-  }, [activeStream, title, episodeTitle, initialResumeTime, onProgress, onClose]);
+  }, [activeStream, title, subtitle, initialTime, onProgress, onClose]);
 
   const bumpHud = useCallback(() => {
     const v = videoRef.current;
