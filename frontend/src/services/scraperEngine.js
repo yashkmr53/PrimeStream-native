@@ -252,7 +252,7 @@ export async function runSingleProvider(providerId, params = {}) {
   }
 }
 
-export async function probeStreamUrl(url, headers = {}, timeoutMs = 4500) {
+export async function probeStreamUrl(url, headers = {}, timeoutMs = 1800) {
   const cleanHeaders = {};
   if (headers && typeof headers === 'object') {
     for (const [k, v] of Object.entries(headers)) {
@@ -261,18 +261,33 @@ export async function probeStreamUrl(url, headers = {}, timeoutMs = 4500) {
       cleanHeaders[k] = v;
     }
   }
-  if (!Object.keys(cleanHeaders).some((k) => k.toLowerCase() === 'range')) {
-    cleanHeaders.Range = 'bytes=0-2047';
-  }
 
+  const isHlsUrl = /\.m3u8(\?|$)/i.test(url);
   const start = Date.now();
   try {
-    const res = await nativeFetch(url, { headers: cleanHeaders, timeoutMs });
+    let res;
+    if (!isHlsUrl) {
+      res = await nativeFetch(url, { method: 'HEAD', headers: cleanHeaders, timeoutMs });
+      if (res.status === 405 || res.status === 501) {
+        const rangeHeaders = { ...cleanHeaders };
+        if (!Object.keys(rangeHeaders).some((k) => k.toLowerCase() === 'range')) {
+          rangeHeaders.Range = 'bytes=0-511';
+        }
+        res = await nativeFetch(url, { headers: rangeHeaders, timeoutMs });
+      }
+    } else {
+      const rangeHeaders = { ...cleanHeaders };
+      if (!Object.keys(rangeHeaders).some((k) => k.toLowerCase() === 'range')) {
+        rangeHeaders.Range = 'bytes=0-1023';
+      }
+      res = await nativeFetch(url, { headers: rangeHeaders, timeoutMs });
+    }
+
     const contentType = res.headers?.get?.('content-type') || '';
-    const isHls = /mpegurl/i.test(contentType) || /\.m3u8(\?|$)/i.test(url);
+    const isHls = /mpegurl/i.test(contentType) || isHlsUrl;
     const isHtmlCt = /text\/html/i.test(contentType);
     let preview = '';
-    if (isHls || isHtmlCt || /text|json/i.test(contentType)) {
+    if (isHls || isHtmlCt) {
       preview = (await res.text()).slice(0, 600);
     }
     const durationMs = Math.max(1, Date.now() - start);
@@ -327,7 +342,7 @@ function scoreStreamForLatency(stream, probe, providerDurationMs = 0) {
   return Math.round(score * 100) / 100;
 }
 
-async function probeAndRankResults(results, maxProbes = 10, deadlineMs = 3000) {
+async function probeAndRankResults(results, maxProbes = 8, deadlineMs = 1800) {
   const candidates = [];
   const seenUrls = new Set();
 
@@ -400,14 +415,15 @@ async function runWithConcurrency(items, concurrency, worker) {
 export async function runProvidersBatch(payload = {}) {
   const providerIds = Array.isArray(payload.providerIds) ? payload.providerIds : [];
   const settingsByProvider = payload.settingsByProvider || {};
-  const timeoutMs = Number(payload.timeoutMs) || 15000;
+  const timeoutMs = Number(payload.timeoutMs) || 6500;
+  const onProviderResult = typeof payload.onProviderResult === 'function' ? payload.onProviderResult : null;
   const startedAt = Date.now();
 
   const results = await runWithConcurrency(
     providerIds,
-    Math.min(6, Math.max(1, providerIds.length)),
-    (providerId) =>
-      runSingleProvider(providerId, {
+    Math.min(8, Math.max(1, providerIds.length)),
+    async (providerId) => {
+      const res = await runSingleProvider(providerId, {
         tmdbId: payload.tmdbId,
         mediaType: payload.mediaType || 'movie',
         season: payload.season,
@@ -415,7 +431,12 @@ export async function runProvidersBatch(payload = {}) {
         tmdbApiKey: payload.tmdbApiKey || '',
         settings: settingsByProvider[providerId],
         timeoutMs,
-      })
+      });
+      if (onProviderResult && res.ok && res.streams?.length) {
+        onProviderResult(res);
+      }
+      return res;
+    }
   );
 
   const rankedStreams = payload.probeStreams ? await probeAndRankResults(results) : [];

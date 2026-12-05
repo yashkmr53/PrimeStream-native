@@ -3248,3 +3248,8 @@ select:focus-visible {
   background: rgba(239, 68, 68, 0.16);
   color: #fca5a5;
 }
+
+.pv-player-overlay.hide-cursor,
+.pv-player-overlay.hide-cursor * {
+  cursor: none !important;
+}

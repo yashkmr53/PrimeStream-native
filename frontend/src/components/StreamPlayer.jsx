@@ -1872,11 +1872,13 @@ export default function StreamPlayer({
   );
 
   const useForceLandscape = !pipMode && forceLandscape;
+  const hideIdleCursor = !viewportInfo.isMobile && !pipMode && !hudVisible && !openMenu && (isFullscreen || playing);
   const stageClass = [
     'pv-player-overlay',
     viewportInfo.isMobile ? 'mobile-player' : '',
     useForceLandscape ? 'force-landscape' : '',
     isFullscreen && !pipMode ? 'is-fullscreen' : '',
+    hideIdleCursor ? 'hide-cursor' : '',
     pipMode === 'native' ? 'pip-hidden' : '',
     pipMode === 'mini' ? 'mini-pip mac-glass' : '',
   ]

@@ -29,11 +29,15 @@ export function hasCustomPlaybackHeaders(stream) {
 export async function resolveDesktopPlaybackUrl(stream) {
   if (!stream?.url) return '';
   if (getPlatform() !== 'tauri') return stream.url;
+  const needsHeaders = hasCustomPlaybackHeaders(stream);
+  const isHls = /\.m3u8(\?|$)/i.test(stream.url);
+  if (!needsHeaders && !isHls) return stream.url;
+
   const port = await getTauriProxyPort();
   if (!port) return stream.url;
 
   const params = new URLSearchParams({ url: stream.url });
-  if (hasCustomPlaybackHeaders(stream)) {
+  if (needsHeaders) {
     params.set('headers', JSON.stringify(stream.headers));
   }
   return `http://127.0.0.1:${port}/proxy?${params.toString()}`;

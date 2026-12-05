@@ -266,6 +266,8 @@ export default function App() {
   const scanBatch = useCallback(async (batchIds, target, sessionId, replaceExisting) => {
     setLoadingStreams(true);
     setStreamError('');
+    let streamedEarly = false;
+    const providerNames = new Map(providersRef.current.map((p) => [p.id, p.name]));
 
     try {
       const data = await runScraperTest({
@@ -275,15 +277,28 @@ export default function App() {
         season: target.season,
         episode: target.episode,
         targetTitle: target.title,
-        timeoutMs: 9000,
+        timeoutMs: 6500,
         probeStreams: true,
+        onProviderResult: (res) => {
+          if (playbackSessionRef.current !== sessionId || streamedEarly || !replaceExisting) return;
+          const quickStreams = (res.streams || []).map((s) => ({
+            ...s,
+            providerId: res.providerId,
+            providerName: providerNames.get(res.providerId) || res.providerId,
+          }));
+          if (!quickStreams.length) return;
+          quickStreams.sort((a, b) => scoreStreamForBrowser(b) - scoreStreamForBrowser(a));
+          streamedEarly = true;
+          setStreams(quickStreams);
+          setActiveStreamIndex(0);
+          setLoadingStreams(false);
+        },
       });
 
       if (playbackSessionRef.current !== sessionId) return [];
 
       updateProviderPerf(data.results || []);
 
-      const providerNames = new Map(providersRef.current.map((p) => [p.id, p.name]));
       const rawStreams =
         Array.isArray(data.rankedStreams) && data.rankedStreams.length
           ? data.rankedStreams
@@ -299,9 +314,17 @@ export default function App() {
       incoming.sort((a, b) => scoreStreamForBrowser(b) - scoreStreamForBrowser(a));
 
       if (incoming.length) {
-        setStreams((prev) => (replaceExisting ? incoming : [...prev, ...incoming]));
-        if (replaceExisting) {
-          setActiveStreamIndex(0);
+        if (replaceExisting && streamedEarly) {
+          setStreams((prev) => {
+            const seen = new Set(prev.map((s) => s.url));
+            const extras = incoming.filter((s) => !seen.has(s.url));
+            return extras.length ? [...prev, ...extras] : prev;
+          });
+        } else {
+          setStreams((prev) => (replaceExisting ? incoming : [...prev, ...incoming]));
+          if (replaceExisting) {
+            setActiveStreamIndex(0);
+          }
         }
       }
       return incoming;
