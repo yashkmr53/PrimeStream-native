@@ -87,6 +87,10 @@ function wrapCapacitorResponse(res, fallbackUrl, responseType) {
       return JSON.parse(txt);
     },
     async arrayBuffer() {
+      if (rawData instanceof ArrayBuffer) return rawData;
+      if (ArrayBuffer.isView(rawData)) {
+        return rawData.buffer.slice(rawData.byteOffset, rawData.byteOffset + rawData.byteLength);
+      }
       if (responseType === 'arraybuffer' && typeof rawData === 'string') {
         return base64ToArrayBuffer(rawData);
       }

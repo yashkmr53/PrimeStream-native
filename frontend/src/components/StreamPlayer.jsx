@@ -990,7 +990,9 @@ export default function StreamPlayer({
     thumbPendingBucketRef.current = null;
     setHoverThumbUrl('');
 
-    const isHls = /\.m3u8(\?|$)/i.test(activeStream.url);
+    const isHls =
+      /\.m3u8(\?|$)/i.test(activeStream.url) ||
+      /^(hls|m3u8)$/i.test(String(activeStream.type || activeStream.format || ''));
     const isCapacitor = getPlatform() === 'capacitor';
     if (isHls && Hls.isSupported()) {
       hls = new Hls({
@@ -1056,11 +1058,17 @@ export default function StreamPlayer({
         setActiveHlsAudio(hls.audioTrack);
       });
       let hlsRetries = 0;
+      let mediaRetries = 0;
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) {
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsRetries < 1) {
             hlsRetries += 1;
             hls.startLoad();
+            return;
+          }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 1) {
+            mediaRetries += 1;
+            hls.recoverMediaError();
             return;
           }
           if (isCapacitor && hasCustomPlaybackHeaders(activeStreamRef.current)) {
@@ -2089,7 +2097,11 @@ export default function StreamPlayer({
           style={brightness !== 1 ? { filter: `brightness(${brightness.toFixed(2)})` } : undefined}
           preload="auto"
           playsInline
-          crossOrigin="anonymous"
+          crossOrigin={
+            getPlatform() === 'tauri' && playbackUrl.startsWith('http://127.0.0.1:')
+              ? 'anonymous'
+              : undefined
+          }
           onLoadStart={() => {
             lastTimeUpdateRef.current = 0;
             setVideoReady(false);
