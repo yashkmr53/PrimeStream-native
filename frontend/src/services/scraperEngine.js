@@ -164,6 +164,8 @@ export async function executeProviderCode(providerId, code, options = {}) {
     structuredClone: globalThis.structuredClone,
     CryptoJS,
     cheerio,
+    global: globalThis,
+    process: { env: {} },
     TMDB_API_KEY: resolvedTmdbKey,
     SCRAPER_SETTINGS: options.settings || {},
   };
@@ -171,7 +173,7 @@ export async function executeProviderCode(providerId, code, options = {}) {
   const argNames = Object.keys(sandboxEnv);
   const argValues = Object.values(sandboxEnv);
   // eslint-disable-next-line no-new-func
-  const factory = new Function(...argNames, `"use strict";\n${code}\n//# sourceURL=provider-${providerId}.js`);
+  const factory = new Function(...argNames, `${code}\n//# sourceURL=provider-${providerId}.js`);
   factory(...argValues);
 
   return { exports: moduleObj.exports, trace, logs };

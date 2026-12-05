@@ -846,7 +846,7 @@ export default function StreamPlayer({
         startAtSec: initialTime || 0,
         onTimeUpdate: (sec) => {
           if (onProgress && Number.isFinite(sec)) {
-            onProgress(sec, 0);
+            onProgress({ currentTime: sec, duration: 0 });
           }
         },
         onExit: () => {

@@ -597,9 +597,9 @@ export default function App() {
       if (!active) return;
       setRecentWatched(loadRecentWatched());
       setWatchlist(loadWatchLater());
+      loadInitialData();
+      runHealthWakeLoop();
     });
-    loadInitialData();
-    runHealthWakeLoop();
     notifyNativeAppReady();
     checkForAppUpdate()
       .then((res) => {

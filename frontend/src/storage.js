@@ -9,6 +9,8 @@ export async function hydrateNativeStorage() {
   await Promise.all([
     hydrateNativeKeyToLocal(RECENT_KEY),
     hydrateNativeKeyToLocal(WATCHLIST_KEY),
+    hydrateNativeKeyToLocal('primestream_settings_v1'),
+    hydrateNativeKeyToLocal('primestream_provider_settings_v1'),
   ]);
 }
 
