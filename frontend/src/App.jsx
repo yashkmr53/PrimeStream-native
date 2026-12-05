@@ -483,6 +483,15 @@ export default function App() {
           setStreams(cachedIncoming);
           setActiveStreamIndex(0);
           setLoadingStreams(false);
+          if (cachedIncoming.length >= 3) {
+            return;
+          }
+          // Keep scanning remaining priority providers in background so user has multiple sources
+          const prefetchedIds = new Set(prefetched.results.map((r) => r.providerId));
+          const remainingFirst = firstBatch.filter((id) => !prefetchedIds.has(id));
+          if (remainingFirst.length) {
+            await scanBatch(remainingFirst, target, sessionId, false);
+          }
           return;
         }
       }

@@ -18,6 +18,22 @@ import {
 } from './Icons';
 import { getResumeTimeForItem, isInWatchLater } from '../storage';
 
+const PREFETCH_PRIORITY = [
+  'tyvrel',
+  'fendrix',
+  'karnis',
+  'maelith',
+  'nyxora',
+  'esvyl',
+  'fastrion',
+  'zevran',
+  'mavonyx',
+  'vornix',
+  'jyniq',
+  'evyrith',
+  'haylox',
+];
+
 export default function TitleDetail({
   item,
   providers,
@@ -64,12 +80,18 @@ export default function TitleDetail({
 
   useEffect(() => {
     if (trailerSuspended || !providers?.length) return undefined;
+    const priorityIdx = new Map(PREFETCH_PRIORITY.map((id, i) => [id, i]));
     const targetProviders =
       selectedProvider && selectedProvider !== 'auto'
         ? [selectedProvider]
         : providers
             .filter((p) => !p.supportedTypes?.length || p.supportedTypes.includes(item.mediaType))
             .filter((p) => p.id !== 'brellor')
+            .sort((a, b) => {
+              const ia = priorityIdx.has(a.id) ? priorityIdx.get(a.id) : 999;
+              const ib = priorityIdx.has(b.id) ? priorityIdx.get(b.id) : 999;
+              return ia - ib;
+            })
             .slice(0, 6)
             .map((p) => p.id);
     if (!targetProviders.length) return undefined;

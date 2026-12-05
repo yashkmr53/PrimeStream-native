@@ -1055,8 +1055,36 @@ export default function StreamPlayer({
         setHlsAudioTracks(hls.audioTracks || []);
         setActiveHlsAudio(hls.audioTrack);
       });
+      let hlsRetries = 0;
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsRetries < 1) {
+            hlsRetries += 1;
+            hls.startLoad();
+            return;
+          }
+          if (isCapacitor && hasCustomPlaybackHeaders(activeStreamRef.current)) {
+            const curStream = activeStreamRef.current;
+            setNativePlayerActive(true);
+            launchCapacitorNativePlayer(curStream, {
+              title: titleRef.current || '',
+              subtitle: subtitleRef.current || '',
+              startAtSec: video.currentTime || initialTimeRef.current || 0,
+              onTimeUpdate: (sec) => {
+                if (onProgressRef.current && Number.isFinite(sec)) {
+                  onProgressRef.current({ currentTime: sec, duration: 0 });
+                }
+              },
+              onExit: () => {
+                setNativePlayerActive(false);
+                onCloseRef.current?.();
+              },
+            }).catch(() => {
+              setNativePlayerActive(false);
+              markUnavailableAndAdvance(activeIndex, 'Stream error');
+            });
+            return;
+          }
           markUnavailableAndAdvance(activeIndex, 'Stream error');
         }
       });

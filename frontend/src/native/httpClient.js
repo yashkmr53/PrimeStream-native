@@ -45,7 +45,8 @@ function createHeadersShim(rawHeaders = {}) {
 }
 
 function base64ToArrayBuffer(b64) {
-  const bin = atob(b64);
+  const clean = String(b64 || '').replace(/\s+/g, '');
+  const bin = atob(clean);
   const len = bin.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i += 1) {
