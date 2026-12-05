@@ -31,6 +31,7 @@ frontend/android/.gradle/
 frontend/ios/App/Pods/
 frontend/src-tauri/target/
 *.key
+*.key.pub
 *.apk
 
 # OS & editor files
