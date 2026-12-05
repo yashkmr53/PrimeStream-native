@@ -2,6 +2,7 @@ package com.primestream.app;
 
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -36,12 +37,18 @@ public class MainActivity extends BridgeActivity {
         );
         super.onCreate(savedInstanceState);
 
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#0b1118")));
         configureDisplayCutoutAndEdgeToEdge();
         applySystemBarsVisibility(false);
         installInsetsCssBridge();
         if (bridge != null && bridge.getWebView() != null) {
             bridge.getWebView().setBackgroundColor(Color.parseColor("#0b1118"));
             bridge.getWebView().setOverScrollMode(View.OVER_SCROLL_NEVER);
+            if (bridge.getWebView().getParent() instanceof View) {
+                View parent = (View) bridge.getWebView().getParent();
+                parent.setBackgroundColor(Color.parseColor("#0b1118"));
+                parent.setPadding(0, 0, 0, 0);
+            }
         }
     }
 
@@ -109,6 +116,16 @@ public class MainActivity extends BridgeActivity {
         ViewCompat.setOnApplyWindowInsetsListener(decor, (v, insets) -> {
             if (v.getPaddingTop() != 0 || v.getPaddingBottom() != 0 || v.getPaddingLeft() != 0 || v.getPaddingRight() != 0) {
                 v.setPadding(0, 0, 0, 0);
+            }
+            View content = findViewById(android.R.id.content);
+            if (content != null && (content.getPaddingTop() != 0 || content.getPaddingBottom() != 0 || content.getPaddingLeft() != 0 || content.getPaddingRight() != 0)) {
+                content.setPadding(0, 0, 0, 0);
+            }
+            if (bridge != null && bridge.getWebView() != null && bridge.getWebView().getParent() instanceof View) {
+                View p = (View) bridge.getWebView().getParent();
+                if (p.getPaddingTop() != 0 || p.getPaddingBottom() != 0 || p.getPaddingLeft() != 0 || p.getPaddingRight() != 0) {
+                    p.setPadding(0, 0, 0, 0);
+                }
             }
             if (immersiveActive) {
                 injectSafeAreaVars(0, 0, 0, 0);

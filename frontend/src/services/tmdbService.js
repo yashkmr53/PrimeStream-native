@@ -135,7 +135,13 @@ function pickYoutubeTrailer(videoResults = []) {
 async function fetchTrailerKey(item, apiKey) {
   const kind = item?.mediaType === 'tv' ? 'tv' : 'movie';
   try {
-    const data = await tmdbGet(`${kind}/${item.id}/videos`, { language: 'en-US' }, apiKey);
+    const key = resolveTmdbApiKey(apiKey);
+    const qs = new URLSearchParams({ api_key: key, language: 'en-US' });
+    const res = await nativeFetch(`${TMDB_BASE_URL}/${kind}/${item.id}/videos?${qs.toString()}`, {
+      timeoutMs: 4000,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
     return pickYoutubeTrailer(data?.results || []);
   } catch {
     return null;

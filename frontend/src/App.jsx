@@ -636,13 +636,20 @@ export default function App() {
       }
     };
 
-    hydrateNativeStorage().then(() => {
+    Promise.race([
+      hydrateNativeStorage(),
+      new Promise((resolve) => setTimeout(resolve, 1000)),
+    ]).then(() => {
       if (!active) return;
       setRecentWatched(loadRecentWatched());
       setWatchlist(loadWatchLater());
       loadInitialData();
       runHealthWakeLoop();
     });
+
+    const bootSafetyTimer = setTimeout(() => {
+      if (active) setHomeLoading(false);
+    }, 16000);
     notifyNativeAppReady();
     checkForAppUpdate()
       .then((res) => {
@@ -718,6 +725,7 @@ export default function App() {
     window.addEventListener('appinstalled', handleAppInstalled);
     return () => {
       active = false;
+      clearTimeout(bootSafetyTimer);
       if (slowNoticeTimer) clearTimeout(slowNoticeTimer);
       if (wakeRetryTimer) clearTimeout(wakeRetryTimer);
       if (capBackHandle && typeof capBackHandle.then === 'function') {

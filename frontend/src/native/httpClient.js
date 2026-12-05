@@ -149,7 +149,25 @@ export async function nativeFetch(url, options = {}) {
       }
     }
 
-    const res = await CapacitorHttp.request(reqOpts);
+    let res;
+    if (timeoutMs > 0) {
+      let timer;
+      try {
+        res = await Promise.race([
+          CapacitorHttp.request(reqOpts),
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`Request timeout after ${timeoutMs}ms`)),
+              timeoutMs + 1500
+            );
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } else {
+      res = await CapacitorHttp.request(reqOpts);
+    }
     return wrapCapacitorResponse(res, url, responseType);
   }
 
