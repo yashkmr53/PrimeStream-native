@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 
+const EMBED_HOST = 'https://www.youtube-nocookie.com';
+
 export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }) {
   const iframeRef = useRef(null);
   const revealedRef = useRef(false);
@@ -19,7 +21,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
     if (!win) return;
     win.postMessage(
       JSON.stringify({ event: 'command', func, args }),
-      'https://www.youtube.com'
+      '*'
     );
   };
 
@@ -67,7 +69,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
       if (!win) return;
       win.postMessage(
         JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
-        'https://www.youtube.com'
+        '*'
       );
       if (mutedRef.current) sendCommand('mute');
       disableCaptions();
@@ -116,7 +118,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
     window.addEventListener('pointerdown', onFirstGesture, { passive: true });
 
     function handleMessage(event) {
-      if (!event.origin.includes('youtube.com')) return;
+      if (!event.origin.includes('youtube.com') && !event.origin.includes('youtube-nocookie.com')) return;
       if (event.source !== iframeRef.current?.contentWindow) return;
       connectedRef.current = true;
 
@@ -207,12 +209,12 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
 
   if (!trailerKey) return null;
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const src = `https://www.youtube.com/embed/${encodeURIComponent(
+  const rawOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const isPublicOrigin = /^https?:\/\/(?!localhost\b|127\.0\.0\.1\b|tauri\.localhost\b)/i.test(rawOrigin);
+  const originParam = isPublicOrigin ? `&origin=${encodeURIComponent(rawOrigin)}` : '';
+  const src = `${EMBED_HOST}/embed/${encodeURIComponent(
     trailerKey
-  )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(
-    origin
-  )}`;
+  )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=0&playsinline=1&enablejsapi=1${originParam}`;
 
   return (
     <iframe
@@ -221,7 +223,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
       className="atv-hero-trailer"
       src={src}
       title={`${title} trailer`}
-      referrerPolicy="strict-origin-when-cross-origin"
+      referrerPolicy="no-referrer-when-downgrade"
       allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
       tabIndex={-1}
       onLoad={() => {
@@ -229,7 +231,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
         if (!win) return;
         win.postMessage(
           JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
-          'https://www.youtube.com'
+          '*'
         );
         sendCommand(mutedRef.current ? 'mute' : 'unMute');
         disableCaptions();
