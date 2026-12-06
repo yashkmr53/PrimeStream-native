@@ -7,6 +7,7 @@ on:
     paths:
       - 'frontend/src/**'
       - 'frontend/public/**'
+      - '.github/workflows/mobile-ota.yml'
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -41,8 +45,14 @@ jobs:
           mkdir -p ota-out
           (cd frontend/dist && zip -r ../../ota-out/dist.zip .)
           SHA256=$(sha256sum ota-out/dist.zip | awk '{print $1}')
-          SHORT_SHA="${GITHUB_SHA::7}"
-          VERSION="$(date -u +%Y.%m.%d)-${SHORT_SHA}"
+          LATEST_TAG=$(git describe --tags --abbrev=0 --match "v*.*.*" 2>/dev/null || echo "v1.0.0")
+          BASE_VER="${LATEST_TAG#v}"
+          AHEAD=$(git rev-list --count "${LATEST_TAG}..HEAD" 2>/dev/null || echo "0")
+          if [ "$AHEAD" = "0" ]; then
+            VERSION="${BASE_VER}"
+          else
+            VERSION="${BASE_VER}-ota.${AHEAD}"
+          fi
           cat <<EOF > ota-out/mobile-ota.json
           {
             "version": "${VERSION}",
