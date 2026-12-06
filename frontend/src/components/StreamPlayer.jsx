@@ -1151,8 +1151,23 @@ export default function StreamPlayer({
           });
           let hlsRetries = 0;
           let mediaRetries = 0;
+          let tauriProxyFallbackTried = false;
           hls.on(Hls.Events.ERROR, (_, data) => {
             if (data.fatal) {
+              if (
+                !tauriProxyFallbackTried &&
+                data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+                getPlatform() === 'tauri' &&
+                !String(playbackUrl).startsWith('http://127.0.0.1:')
+              ) {
+                tauriProxyFallbackTried = true;
+                resolveDesktopPlaybackUrl(activeStreamRef.current, true).then((proxied) => {
+                  if (!cancelled && proxied && proxied !== playbackUrl) {
+                    setPlaybackUrl(proxied);
+                  }
+                });
+                return;
+              }
               if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsRetries < 1) {
                 hlsRetries += 1;
                 hls.startLoad();

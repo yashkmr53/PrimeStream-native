@@ -58,12 +58,11 @@ export function hasCustomPlaybackHeaders(stream) {
   );
 }
 
-export async function resolveDesktopPlaybackUrl(stream) {
+export async function resolveDesktopPlaybackUrl(stream, forceProxy = false) {
   if (!stream?.url) return '';
   if (getPlatform() !== 'tauri') return stream.url;
   const needsHeaders = hasCustomPlaybackHeaders(stream);
-  const isHls = /\.m3u8(\?|$)/i.test(stream.url);
-  if (!needsHeaders && !isHls) return stream.url;
+  if (!forceProxy && !needsHeaders) return stream.url;
 
   const port = await getTauriProxyPort();
   if (!port) return stream.url;

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ fn cors_headers() -> Vec<Header> {
         Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
         Header::from_bytes(&b"Access-Control-Allow-Methods"[..], &b"GET, HEAD, OPTIONS"[..]).unwrap(),
         Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"*"[..]).unwrap(),
+        Header::from_bytes(&b"Access-Control-Expose-Headers"[..], &b"*"[..]).unwrap(),
     ]
 }
 
@@ -196,7 +197,12 @@ window.addEventListener('message',function(e){{
         }
     }
 
-    let mut req_builder = client.get(&target_url);
+    let is_head = *request.method() == Method::Head;
+    let mut req_builder = if is_head {
+        client.head(&target_url)
+    } else {
+        client.get(&target_url)
+    };
 
     if let Some(ref raw_h) = encoded_headers {
         if let Ok(parsed) = serde_json::from_str::<HashMap<String, String>>(raw_h) {
@@ -282,7 +288,7 @@ window.addEventListener('message',function(e){{
         }
     }
 
-    let reader: Box<dyn Read + Send> = Box::new(upstream);
+    let reader: Box<dyn Read + Send> = Box::new(BufReader::with_capacity(256 * 1024, upstream));
     let resp = Response::new(StatusCode(status_code), headers, reader, content_len, None);
     let _ = request.respond(resp);
 }
@@ -291,7 +297,10 @@ pub fn start_proxy_server() -> u16 {
     let server = Server::http("127.0.0.1:0").expect("Failed to bind local stream proxy");
     let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
     let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(25))
+        .connect_timeout(std::time::Duration::from_secs(8))
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(16)
+        .pool_idle_timeout(std::time::Duration::from_secs(60))
         .build()
         .expect("Failed to build reqwest client");
     let playlist_cache: PlaylistCache = Arc::new(Mutex::new(HashMap::new()));
