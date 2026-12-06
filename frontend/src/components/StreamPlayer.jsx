@@ -411,6 +411,7 @@ export default function StreamPlayer({
   const [activeHlsLevel, setActiveHlsLevel] = useState(-1);
   const [resolutionMode, setResolutionMode] = useState('auto'); // 'auto' | locked quality label
   const [autoCurrentQuality, setAutoCurrentQuality] = useState('');
+  const [decodedQuality, setDecodedQuality] = useState('');
   const resolutionModeRef = useRef('auto');
   resolutionModeRef.current = resolutionMode;
   const seamlessSeekRef = useRef(0);
@@ -595,9 +596,10 @@ export default function StreamPlayer({
         return getHlsLevelQualityLabel(hlsLevels[activeHlsLevel], activeHlsLevel);
       }
     }
+    if (decodedQuality) return decodedQuality;
     const q = enrichedStreams[activeIndex]?.qualityLabel;
     return q && q !== 'Auto' ? q : '';
-  }, [hlsLevels, activeHlsLevel, autoCurrentQuality, enrichedStreams, activeIndex]);
+  }, [hlsLevels, activeHlsLevel, autoCurrentQuality, decodedQuality, enrichedStreams, activeIndex]);
 
   const activeResolutionChoice = resolutionMode === 'auto' ? 'Auto' : resolutionMode;
 
@@ -1021,6 +1023,8 @@ export default function StreamPlayer({
     hlsRef.current = null;
     setHlsLevels([]);
     setActiveHlsLevel(-1);
+    setAutoCurrentQuality('');
+    setDecodedQuality('');
     setHlsAudioTracks([]);
     setActiveHlsAudio(-1);
     setPlaybackError('');
@@ -1064,7 +1068,7 @@ export default function StreamPlayer({
             maxBufferLength: 24,
             maxMaxBufferLength: 60,
             maxBufferHole: 0.5,
-            capLevelToPlayerSize: true,
+            capLevelToPlayerSize: false,
             autoLevelCapping: -1,
             startLevel: 0,
             abrEwmaDefaultEstimate: estimateConnectionBps(),
@@ -1114,17 +1118,27 @@ export default function StreamPlayer({
               }
             } else {
               if (levels.length > 1) {
-                let fastStartIdx = 0;
-                let bestH = Infinity;
+                const isWeakConn = estimateConnectionBps() < 2500000;
+                let lowestIdx = 0;
+                let lowestScore = Infinity;
+                let fastStartIdx = -1;
+                let best480Score = Infinity;
                 levels.forEach((lvl, idx) => {
                   const h = Number(lvl?.height) || 0;
-                  if (h >= 480 && h < bestH) {
-                    bestH = h;
+                  const br = Number(lvl?.bitrate) || 0;
+                  const score = (h || 99999) * 1000000 + br;
+                  if (score < lowestScore) {
+                    lowestScore = score;
+                    lowestIdx = idx;
+                  }
+                  if (h >= 480 && score < best480Score) {
+                    best480Score = score;
                     fastStartIdx = idx;
                   }
                 });
-                hls.startLevel = fastStartIdx;
-                hls.nextLoadLevel = fastStartIdx;
+                const chosenStart = isWeakConn || fastStartIdx === -1 ? lowestIdx : fastStartIdx;
+                hls.startLevel = chosenStart;
+                hls.nextLoadLevel = chosenStart;
               }
               hls.currentLevel = -1;
               setActiveHlsLevel(-1);
@@ -2398,6 +2412,9 @@ export default function StreamPlayer({
             };
             const dur = v.duration;
             setDuration(Number.isFinite(dur) ? dur : 0);
+            if (v.videoHeight > 0) {
+              setDecodedQuality(getHlsLevelQualityLabel({ width: v.videoWidth, height: v.videoHeight }, 0));
+            }
             if (checkMismatch(dur)) return;
             if (seamlessSeekRef.current > 1 && (!Number.isFinite(dur) || dur <= 0 || seamlessSeekRef.current < dur - 5)) {
               const targetSeek = seamlessSeekRef.current;
@@ -2432,6 +2449,12 @@ export default function StreamPlayer({
                 setVideoBuffering(true);
                 markUnavailableAndAdvance(activeIndex, 'Runtime mismatch');
               }
+            }
+          }}
+          onResize={(e) => {
+            const v = e.currentTarget;
+            if (v.videoHeight > 0) {
+              setDecodedQuality(getHlsLevelQualityLabel({ width: v.videoWidth, height: v.videoHeight }, 0));
             }
           }}
           onEnded={() => {
