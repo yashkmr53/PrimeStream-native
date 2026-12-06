@@ -2457,6 +2457,8 @@ export default function StreamPlayer({
                   type="button"
                   className={`pv-source-pill ${s.idx === activeIndex ? 'active' : ''}`}
                   onClick={() => {
+                    const pos = videoRef.current?.currentTime || 0;
+                    if (pos > 5) seamlessSeekRef.current = pos;
                     onSelectIndex(s.idx);
                     setOpenMenu(null);
                   }}
@@ -2541,35 +2543,30 @@ export default function StreamPlayer({
       {!isFetchingInitial && openMenu === 'language' && (
         <div className="pv-sub-popover mac-glass" onClick={(e) => e.stopPropagation()}>
           <div className="pv-sub-title">Audio Language</div>
-          {hlsAudioTracks.length > 1 && (
-            <>
-              {hlsAudioTracks.map((trk, idx) => (
-                <button
-                  key={`hls-a-${idx}`}
-                  type="button"
-                  className={`pv-sub-item ${activeHlsAudio === idx ? 'active' : ''}`}
-                  onClick={() => {
-                    if (hlsRef.current) hlsRef.current.audioTrack = idx;
-                    setActiveHlsAudio(idx);
-                    setOpenMenu(null);
-                  }}
-                >
-                  {trk.name || trk.lang || `Audio ${idx + 1}`}
-                </button>
-              ))}
-              <div className="pv-sub-divider" />
-            </>
-          )}
-          {availableLanguages.map((langLabel) => (
+          {hlsAudioTracks.length > 1 ? (
+            hlsAudioTracks.map((trk, idx) => (
+              <button
+                key={`hls-a-${idx}`}
+                type="button"
+                className={`pv-sub-item ${activeHlsAudio === idx ? 'active' : ''}`}
+                onClick={() => {
+                  if (hlsRef.current) hlsRef.current.audioTrack = idx;
+                  setActiveHlsAudio(idx);
+                  setOpenMenu(null);
+                }}
+              >
+                {trk.name || trk.lang || `Audio ${idx + 1}`}
+              </button>
+            ))
+          ) : (
             <button
-              key={langLabel}
               type="button"
-              className={`pv-sub-item ${currentMeta?.languageLabel === langLabel ? 'active' : ''}`}
-              onClick={() => handleSelectLanguageLabel(langLabel)}
+              className="pv-sub-item active"
+              onClick={() => setOpenMenu(null)}
             >
-              {langLabel}
+              {hlsAudioTracks[0]?.name || hlsAudioTracks[0]?.lang || currentMeta?.languageLabel || 'Original'}
             </button>
-          ))}
+          )}
         </div>
       )}
 
