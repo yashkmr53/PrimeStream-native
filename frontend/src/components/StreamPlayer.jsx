@@ -338,6 +338,7 @@ export default function StreamPlayer({
   const [bufferedPct, setBufferedPct] = useState(0);
   const [hoverSeek, setHoverSeek] = useState(null); // { pct, time }
   const [hoverThumbUrl, setHoverThumbUrl] = useState('');
+  const [thumbArmed, setThumbArmed] = useState(false);
   const seekBarRef = useRef(null);
   const volBarRef = useRef(null);
   const thumbVideoRef = useRef(null);
@@ -1025,6 +1026,7 @@ export default function StreamPlayer({
     thumbCacheRef.current.clear();
     thumbPendingBucketRef.current = null;
     setHoverThumbUrl('');
+    setThumbArmed(false);
 
     const isHls =
       /\.m3u8(\?|$)/i.test(activeStream.url) ||
@@ -1503,6 +1505,72 @@ export default function StreamPlayer({
     return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
   }
 
+  useEffect(() => {
+    if (!thumbArmed || pipMode || !activeStream || !playbackUrl || !thumbVideoRef.current) {
+      return undefined;
+    }
+    const tv = thumbVideoRef.current;
+    const isHls =
+      /\.m3u8(\?|$)/i.test(activeStream.url) ||
+      /^(hls|m3u8)$/i.test(String(activeStream.type || activeStream.format || ''));
+    const isCapacitor = getPlatform() === 'capacitor';
+    let cancelled = false;
+    let thumbHls = null;
+
+    const seekPendingIfReady = () => {
+      const pending = thumbPendingBucketRef.current;
+      if (pending != null && tv.readyState >= 1) {
+        try {
+          tv.currentTime = pending;
+        } catch {
+          // Ignore seek errors before metadata is ready
+        }
+      }
+    };
+
+    tv.addEventListener('loadedmetadata', seekPendingIfReady);
+
+    if (isHls) {
+      import('hls.js')
+        .then(({ default: Hls }) => {
+          if (cancelled) return;
+          if (!Hls.isSupported()) {
+            tv.src = playbackUrl;
+            return;
+          }
+          thumbHls = new Hls({
+            enableWorker: !isCapacitor,
+            ...(isCapacitor ? { loader: createCapacitorHlsLoader(activeStream.headers || {}) } : {}),
+            startLevel: 0,
+            autoLevelCapping: 0,
+            maxBufferLength: 2,
+            maxMaxBufferLength: 4,
+            testBandwidth: false,
+            lowLatencyMode: false,
+          });
+          thumbHls.loadSource(playbackUrl);
+          thumbHls.attachMedia(tv);
+          thumbHls.on(Hls.Events.MANIFEST_PARSED, () => {
+            thumbHls.currentLevel = 0;
+            seekPendingIfReady();
+          });
+        })
+        .catch(() => {
+          if (!cancelled) tv.src = playbackUrl;
+        });
+    } else {
+      tv.src = playbackUrl;
+    }
+
+    return () => {
+      cancelled = true;
+      tv.removeEventListener('loadedmetadata', seekPendingIfReady);
+      if (thumbHls) thumbHls.destroy();
+      tv.pause();
+      tv.removeAttribute('src');
+    };
+  }, [thumbArmed, pipMode, activeStreamUrl, playbackUrl]);
+
   function handleSeekPointerDown(e) {
     e.preventDefault();
     const updateAt = (clientX, clientY) => {
@@ -1512,11 +1580,14 @@ export default function StreamPlayer({
         videoRef.current.currentTime = nextTime;
       }
       setCurrentTime(nextTime);
+      setHoverSeek({ pct: ratio * 100, time: nextTime });
+      requestHoverThumb(nextTime);
     };
     updateAt(e.clientX, e.clientY);
 
     const onMove = (ev) => updateAt(ev.clientX, ev.clientY);
     const onUp = () => {
+      setHoverSeek(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
@@ -1554,8 +1625,16 @@ export default function StreamPlayer({
       setHoverThumbUrl(cached);
       return;
     }
+    if (!thumbArmed) {
+      thumbPendingBucketRef.current = bucket;
+      setThumbArmed(true);
+      return;
+    }
     const tv = thumbVideoRef.current;
-    if (!tv || tv.readyState < 1) return;
+    if (!tv || tv.readyState < 1) {
+      thumbPendingBucketRef.current = bucket;
+      return;
+    }
     const now = Date.now();
     if (now - thumbThrottleRef.current < 140) return;
     thumbThrottleRef.current = now;
@@ -2496,10 +2575,9 @@ export default function StreamPlayer({
           </div>
         )}
 
-        {!viewportInfo.isMobile && activeStream && !/\.m3u8(\?|$)/i.test(activeStream.url) && (
+        {!pipMode && activeStream && playbackUrl && thumbArmed && (
           <video
             ref={thumbVideoRef}
-            src={playbackUrl}
             preload="metadata"
             muted
             playsInline
