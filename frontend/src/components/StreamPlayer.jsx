@@ -546,12 +546,15 @@ export default function StreamPlayer({
 
   const findLowerBandwidthStream = useCallback((list, currentIdx) => {
     const cur = list[currentIdx];
+    if (!cur?.providerId) return null;
     const curRank = qualityRank(cur?.qualityLabel || '');
+    if (curRank <= 0) return null;
     const isMatch = (s) =>
       s.idx !== currentIdx &&
+      s.providerId === cur.providerId &&
       !unavailableRef.current[s.idx] &&
-      (/\.m3u8(\?|$)/i.test(s.url || '') ||
-        (qualityRank(s.qualityLabel) > 0 && qualityRank(s.qualityLabel) < curRank));
+      qualityRank(s.qualityLabel) > 0 &&
+      qualityRank(s.qualityLabel) < curRank;
     return (
       list.find((s) => s.languageLabel === cur?.languageLabel && isMatch(s)) ||
       list.find(isMatch) ||
@@ -2055,6 +2058,7 @@ export default function StreamPlayer({
       }
       setVideoBuffering(true);
       if (
+        e?.type !== 'stalled' ||
         resolutionModeRef.current !== 'auto' ||
         !videoReady ||
         hlsLevels.length > 1 ||
