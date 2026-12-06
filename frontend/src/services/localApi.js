@@ -13,7 +13,10 @@ import {
 let scraperModPromise = null;
 function loadScraperEngine() {
   if (!scraperModPromise) {
-    scraperModPromise = import('./scraperEngine');
+    scraperModPromise = import('./scraperEngine').catch((err) => {
+      scraperModPromise = null;
+      throw err;
+    });
   }
   return scraperModPromise;
 }

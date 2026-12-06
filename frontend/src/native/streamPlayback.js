@@ -1,5 +1,5 @@
 import { nativeFetch } from './httpClient';
-import { getPlatform, isAndroid } from './platform';
+import { getPlatform } from './platform';
 
 let cachedTauriPort = null;
 let portPromise = null;
