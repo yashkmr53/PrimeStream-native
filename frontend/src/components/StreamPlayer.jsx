@@ -2628,28 +2628,16 @@ export default function StreamPlayer({
       </div>
 
       {!isFetchingInitial && openMenu === 'sources' && (
-        <div className="pv-floating-drawer mac-glass" onClick={(e) => e.stopPropagation()}>
-          <div className="pv-sources-drawer-head">
-            <strong>Switch Stream Source</strong>
-            <div style={{ display: 'flex', gap: 8 }}>
-              {hasMoreSources && !loadingStreams && (
-                <button type="button" className="pv-ctrl-btn" onClick={onLoadMoreSources}>
-                  + Scan More
-                </button>
-              )}
-              <button type="button" className="pv-ctrl-btn" onClick={() => setOpenMenu(null)}>
-                Done
-              </button>
-            </div>
-          </div>
-          <div className="pv-sources-strip">
+        <div className="pv-sub-popover pv-sub-popover-lg mac-glass" onClick={(e) => e.stopPropagation()}>
+          <div className="pv-sub-title">Stream Sources</div>
+          <div className="pv-sub-scroll">
             {enrichedStreams
               .filter((s) => !unavailableMap[s.idx])
               .map((s) => (
                 <button
                   key={`${s.providerId}-${s.idx}`}
                   type="button"
-                  className={`pv-source-pill ${s.idx === activeIndex ? 'active' : ''}`}
+                  className={`pv-sub-item pv-sub-row ${s.idx === activeIndex ? 'active' : ''}`}
                   onClick={() => {
                     const pos = videoRef.current?.currentTime || 0;
                     if (pos > 5) seamlessSeekRef.current = pos;
@@ -2657,11 +2645,27 @@ export default function StreamPlayer({
                     setOpenMenu(null);
                   }}
                 >
-                  {s.latencyMs != null && s.probeOk ? `${s.latencyMs}ms • ` : ''}
-                  {s.qualityLabel} • {s.languageLabel} • {s.providerName || s.providerId}
+                  <span>{s.providerName || s.providerId}</span>
+                  <span className="pv-sub-badge">
+                    {s.qualityLabel} • {s.languageLabel}
+                    {s.latencyMs != null && s.probeOk ? ` • ${s.latencyMs}ms` : ''}
+                  </span>
                 </button>
               ))}
           </div>
+          {hasMoreSources && (
+            <>
+              <div className="pv-sub-divider" />
+              <button
+                type="button"
+                className="pv-sub-item pv-sub-row"
+                disabled={loadingStreams}
+                onClick={onLoadMoreSources}
+              >
+                <span>{loadingStreams ? 'Scanning more sources...' : '+ Scan More Sources'}</span>
+              </button>
+            </>
+          )}
         </div>
       )}
 
