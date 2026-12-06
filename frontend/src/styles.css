@@ -1536,8 +1536,17 @@ select:focus-visible {
 .pv-video {
   width: 100%;
   height: 100%;
+  background: #000;
   outline: none;
   transition: transform 0.22s ease;
+}
+
+.pv-video::-webkit-media-controls,
+.pv-video::-webkit-media-controls-enclosure,
+.pv-video::-webkit-media-controls-overlay-play-button,
+.pv-video::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  -webkit-appearance: none;
 }
 
 .pv-zoom-fill {

@@ -38,6 +38,9 @@ import {
   ZoomIcon,
 } from './Icons';
 
+const BLACK_VIDEO_POSTER =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const ZOOM_MODES = [
   { id: 'fill', label: 'Fill' },
@@ -2235,6 +2238,7 @@ export default function StreamPlayer({
           ref={videoRef}
           className={`pv-video pv-zoom-${zoomMode.id}`}
           style={brightness !== 1 ? { filter: `brightness(${brightness.toFixed(2)})` } : undefined}
+          poster={BLACK_VIDEO_POSTER}
           preload="auto"
           playsInline
           crossOrigin={
@@ -2578,6 +2582,7 @@ export default function StreamPlayer({
         {!pipMode && activeStream && playbackUrl && thumbArmed && (
           <video
             ref={thumbVideoRef}
+            poster={BLACK_VIDEO_POSTER}
             preload="metadata"
             muted
             playsInline
