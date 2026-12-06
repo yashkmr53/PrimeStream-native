@@ -158,14 +158,17 @@ async function fetchManifestForBase(baseUrl) {
   }
 
   for (const candidate of candidates) {
-    try {
-      const res = await nativeFetch(`${candidate}manifest.json`, { timeoutMs: 12000 });
-      if (res.ok) {
-        const manifest = await res.json();
-        return { baseUrl: candidate, manifest };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await nativeFetch(`${candidate}manifest.json`, { timeoutMs: 15000 });
+        if (res.ok) {
+          const manifest = await res.json();
+          return { baseUrl: candidate, manifest };
+        }
+        if (res.status === 404) break;
+      } catch {
+        // Retry once on transient network/TLS timeout
       }
-    } catch {
-      // Try next branch
     }
   }
   return null;
@@ -213,7 +216,15 @@ export async function syncProviders({ force = false, repoUrlOverride = '' } = {}
     const scriptsById = { ...(existing?.scriptsById || {}) };
     const providerMap = new Map();
 
-    const manifestResults = await Promise.all(repoList.map((base) => fetchManifestForBase(base)));
+    const manifestResults = [];
+    let repoCursor = 0;
+    const manifestWorker = async () => {
+      while (repoCursor < repoList.length) {
+        const base = repoList[repoCursor++];
+        manifestResults.push(await fetchManifestForBase(base));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, repoList.length) }, () => manifestWorker()));
     const activeRepos = manifestResults.filter(Boolean);
 
     if (!activeRepos.length) {
@@ -221,14 +232,16 @@ export async function syncProviders({ force = false, repoUrlOverride = '' } = {}
       throw new Error('Failed to fetch manifest.json from configured provider repos.');
     }
 
-    await Promise.all(
-      activeRepos.map(async ({ baseUrl, manifest }) => {
+    let activeCursor = 0;
+    const repoSyncWorker = async () => {
+      while (activeCursor < activeRepos.length) {
+        const { baseUrl, manifest } = activeRepos[activeCursor++];
         const scrapers = Array.isArray(manifest?.scrapers) ? manifest.scrapers : [];
         const enabledScrapers = scrapers.filter(
           (s) => s && s.id && s.enabled !== false && !BLOCKED_PROVIDERS.has(String(s.id).toLowerCase())
         );
 
-        const CONCURRENCY = 8;
+        const CONCURRENCY = 6;
         let cursor = 0;
         const worker = async () => {
           while (cursor < enabledScrapers.length) {
@@ -247,14 +260,16 @@ export async function syncProviders({ force = false, repoUrlOverride = '' } = {}
         await Promise.all(
           Array.from({ length: Math.min(CONCURRENCY, Math.max(1, enabledScrapers.length)) }, () => worker())
         );
-      })
-    );
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, activeRepos.length) }, () => repoSyncWorker()));
 
     const providers = Array.from(providerMap.values()).sort((a, b) => a.name.localeCompare(b.name));
 
     const nextBundle = {
       repoUrl: repoList.join(', '),
       syncedAt: Date.now(),
+      partial: activeRepos.length < repoList.length,
       providers,
       scriptsById,
     };
@@ -284,7 +299,8 @@ export async function listProviders({ refresh = false } = {}) {
   const existing = await getProviderBundle();
   if (existing?.providers?.length) {
     const age = Date.now() - (existing.syncedAt || 0);
-    if (age > AUTO_REFRESH_AGE_MS && resolveProviderRepoList().length) {
+    const maxAge = existing.partial ? 60_000 : AUTO_REFRESH_AGE_MS;
+    if (age > maxAge && resolveProviderRepoList().length) {
       syncProviders({ force: false }).catch(() => {});
     }
     return existing.providers;
