@@ -7,7 +7,7 @@ let cachedAndroidProxyPort = null;
 let androidPortPromise = null;
 
 export async function getAndroidProxyPort() {
-  if (getPlatform() !== 'capacitor' || !isAndroid()) return null;
+  if (getPlatform() !== 'capacitor') return null;
   if (cachedAndroidProxyPort) return cachedAndroidProxyPort;
   if (!androidPortPromise) {
     androidPortPromise = import('@capacitor/core')

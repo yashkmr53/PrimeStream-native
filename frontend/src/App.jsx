@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchHomeFeed,
   fetchProviders,
@@ -15,10 +15,11 @@ import HeroCarousel from './components/HeroCarousel';
 import MediaShelf from './components/MediaShelf';
 import SearchResults from './components/SearchResults';
 import TitleDetail from './components/TitleDetail';
-import StreamPlayer from './components/StreamPlayer';
 import MobileBottomNav from './components/MobileBottomNav';
 import UpdateBanner from './components/UpdateBanner';
-import SettingsModal from './components/SettingsModal';
+
+const StreamPlayer = lazy(() => import('./components/StreamPlayer'));
+const SettingsModal = lazy(() => import('./components/SettingsModal'));
 import { getPlatform } from './native/platform';
 import { getDisabledProvidersSync } from './native/storage';
 import { checkForAppUpdate, notifyNativeAppReady } from './updater';
@@ -748,10 +749,14 @@ export default function App() {
     );
     if (isPlayingVideo || (playerTarget && !pipMode)) return;
     setApplyingUpdate(true);
+    setUpdateStatusMsg('');
     try {
       await updateInfo.applyUpdate();
-    } catch {
+    } catch (err) {
       setApplyingUpdate(false);
+      const detail = String(err?.message || err || '').trim();
+      setUpdateStatusMsg(detail ? `Update failed: ${detail}` : 'Update installation failed.');
+      setTimeout(() => setUpdateStatusMsg(''), 6000);
     }
   }
 
@@ -1103,40 +1108,42 @@ export default function App() {
       )}
 
       {playerTarget && (
-        <StreamPlayer
-          tmdbId={playerTarget.tmdbId}
-          title={playerTarget.title}
-          subtitle={playerTarget.subtitle}
-          logoUrl={playerTarget.logoUrl}
-          mediaType={playerTarget.mediaType}
-          runtime={playerTarget.runtime || 0}
-          season={playerTarget.season}
-          episode={playerTarget.episode}
-          episodes={playerEpisodes}
-          onSelectEpisode={(nextEp) => {
-            const seasonNum = playerTarget.season || 1;
-            startPlayback({
-              ...playerTarget,
-              season: seasonNum,
-              episode: nextEp.episodeNumber,
-              initialTime: undefined,
-              subtitle: `Season ${seasonNum} • Episode ${nextEp.episodeNumber}: ${nextEp.name}`,
-            });
-          }}
-          streams={streams}
-          activeIndex={activeStreamIndex}
-          onSelectIndex={setActiveStreamIndex}
-          loadingStreams={loadingStreams}
-          streamError={streamError}
-          onLoadMoreSources={handleLoadMoreSources}
-          hasMoreSources={remainingBatchProviders.length > 0}
-          pipMode={pipMode}
-          onEnterPip={handleEnterPip}
-          onRestoreFromPip={handleRestoreFromPip}
-          initialTime={playerTarget.initialTime || 0}
-          onProgress={handlePlayerProgress}
-          onClose={handleClosePlayer}
-        />
+        <Suspense fallback={null}>
+          <StreamPlayer
+            tmdbId={playerTarget.tmdbId}
+            title={playerTarget.title}
+            subtitle={playerTarget.subtitle}
+            logoUrl={playerTarget.logoUrl}
+            mediaType={playerTarget.mediaType}
+            runtime={playerTarget.runtime || 0}
+            season={playerTarget.season}
+            episode={playerTarget.episode}
+            episodes={playerEpisodes}
+            onSelectEpisode={(nextEp) => {
+              const seasonNum = playerTarget.season || 1;
+              startPlayback({
+                ...playerTarget,
+                season: seasonNum,
+                episode: nextEp.episodeNumber,
+                initialTime: undefined,
+                subtitle: `Season ${seasonNum} • Episode ${nextEp.episodeNumber}: ${nextEp.name}`,
+              });
+            }}
+            streams={streams}
+            activeIndex={activeStreamIndex}
+            onSelectIndex={setActiveStreamIndex}
+            loadingStreams={loadingStreams}
+            streamError={streamError}
+            onLoadMoreSources={handleLoadMoreSources}
+            hasMoreSources={remainingBatchProviders.length > 0}
+            pipMode={pipMode}
+            onEnterPip={handleEnterPip}
+            onRestoreFromPip={handleRestoreFromPip}
+            initialTime={playerTarget.initialTime || 0}
+            onProgress={handlePlayerProgress}
+            onClose={handleClosePlayer}
+          />
+        </Suspense>
       )}
 
       {(!playerTarget || Boolean(pipMode)) && !hideDetailChrome && (
@@ -1152,34 +1159,38 @@ export default function App() {
         onDismiss={handleDismissUpdate}
       />
 
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        providers={providers}
-        onSettingsSaved={() => {
-          setHomeError('');
-          setHomeLoading(true);
-          fetchHomeFeed()
-            .then((feed) => setHomeFeed({ featured: feed.featured || [], shelves: feed.shelves || [] }))
-            .catch((err) => setHomeError(err?.message || 'Unable to load home feed.'))
-            .finally(() => setHomeLoading(false));
-          fetchProviders()
-            .then((data) => {
-              if (Array.isArray(data?.providers) && data.providers.length) {
-                setProviders(data.providers);
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            providers={providers}
+            onSettingsSaved={() => {
+              setHomeError('');
+              setHomeLoading(true);
+              fetchHomeFeed()
+                .then((feed) => setHomeFeed({ featured: feed.featured || [], shelves: feed.shelves || [] }))
+                .catch((err) => setHomeError(err?.message || 'Unable to load home feed.'))
+                .finally(() => setHomeLoading(false));
+              fetchProviders()
+                .then((data) => {
+                  if (Array.isArray(data?.providers) && data.providers.length) {
+                    setProviders(data.providers);
+                  }
+                })
+                .catch(() => {});
+            }}
+            onProvidersSynced={(nextProviders) => {
+              if (Array.isArray(nextProviders) && nextProviders.length) {
+                setProviders(nextProviders);
               }
-            })
-            .catch(() => {});
-        }}
-        onProvidersSynced={(nextProviders) => {
-          if (Array.isArray(nextProviders) && nextProviders.length) {
-            setProviders(nextProviders);
-          }
-        }}
-        onCheckUpdates={handleCheckUpdates}
-        checkingUpdates={checkingUpdates}
-        updateStatusMessage={updateStatusMsg}
-      />
+            }}
+            onCheckUpdates={handleCheckUpdates}
+            checkingUpdates={checkingUpdates}
+            updateStatusMessage={updateStatusMsg}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

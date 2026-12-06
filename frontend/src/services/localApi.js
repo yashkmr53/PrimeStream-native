@@ -1,4 +1,5 @@
 import { nativeFetch } from '../native/httpClient';
+import { idbGet, idbSet } from '../native/storage';
 import { getCachedProvidersMetaSync, listProviders } from './providerManager';
 import { probeStreamUrl, runProvidersBatch } from './scraperEngine';
 import {
@@ -66,6 +67,9 @@ export async function searchTmdb(query, apiKey = '') {
   return { results };
 }
 
+const TMDB_IDB_TTL_MS = 24 * 60 * 60 * 1000;
+const TMDB_IDB_STALE_MS = 12 * 60 * 60 * 1000;
+
 export function getCachedTmdbDetails(id, type = 'movie', apiKey = '') {
   return detailsCache.get(`${type}:${id}:${apiKey}`) || null;
 }
@@ -73,8 +77,26 @@ export function getCachedTmdbDetails(id, type = 'movie', apiKey = '') {
 export async function fetchTmdbDetails(id, type = 'movie', apiKey = '') {
   const key = `${type}:${id}:${apiKey}`;
   if (detailsCache.has(key)) return detailsCache.get(key);
+
+  const idbKey = `tmdb_details:${key}`;
+  const persisted = await idbGet(idbKey).catch(() => null);
+  const age = persisted?.ts ? Date.now() - persisted.ts : Infinity;
+  if (persisted?.data && age < TMDB_IDB_TTL_MS) {
+    detailsCache.set(key, persisted.data);
+    if (age > TMDB_IDB_STALE_MS) {
+      getTmdbDetails(String(id), type, apiKey)
+        .then((fresh) => {
+          detailsCache.set(key, fresh);
+          idbSet(idbKey, { ts: Date.now(), data: fresh }).catch(() => {});
+        })
+        .catch(() => {});
+    }
+    return persisted.data;
+  }
+
   const data = await getTmdbDetails(String(id), type, apiKey);
   detailsCache.set(key, data);
+  idbSet(idbKey, { ts: Date.now(), data }).catch(() => {});
   return data;
 }
 
@@ -85,9 +107,28 @@ export function getCachedTmdbSeason(id, season = 1, apiKey = '') {
 export async function fetchTmdbSeason(id, season = 1, apiKey = '') {
   const key = `${id}:${season}:${apiKey}`;
   if (seasonCache.has(key)) return seasonCache.get(key);
+
+  const idbKey = `tmdb_season:${key}`;
+  const persisted = await idbGet(idbKey).catch(() => null);
+  const age = persisted?.ts ? Date.now() - persisted.ts : Infinity;
+  if (persisted?.data && age < TMDB_IDB_TTL_MS) {
+    seasonCache.set(key, persisted.data);
+    if (age > TMDB_IDB_STALE_MS) {
+      getTmdbSeasonEpisodes(String(id), Number(season), apiKey)
+        .then((episodes) => {
+          const fresh = { episodes };
+          seasonCache.set(key, fresh);
+          idbSet(idbKey, { ts: Date.now(), data: fresh }).catch(() => {});
+        })
+        .catch(() => {});
+    }
+    return persisted.data;
+  }
+
   const episodes = await getTmdbSeasonEpisodes(String(id), Number(season), apiKey);
   const data = { episodes };
   seasonCache.set(key, data);
+  idbSet(idbKey, { ts: Date.now(), data }).catch(() => {});
   return data;
 }
 
@@ -159,19 +200,26 @@ export async function fetchOpenSubtitles({ tmdbId, mediaType = 'movie', season, 
   }
 }
 
+const vttCache = new Map();
+
 export async function fetchSubtitleVtt(url, headers = {}) {
   if (!url) return '';
+  if (vttCache.has(url)) return vttCache.get(url);
   const res = await nativeFetch(url, { headers, timeoutMs: 12000 });
   if (!res.ok) return '';
   const raw = (await res.text())
     .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n');
-  if (raw.trimStart().startsWith('WEBVTT')) {
-    return raw;
+  const vtt = raw.trimStart().startsWith('WEBVTT')
+    ? raw
+    : `WEBVTT\n\n${raw.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')}`;
+  if (vttCache.size >= 24) {
+    const oldestKey = vttCache.keys().next().value;
+    if (oldestKey) vttCache.delete(oldestKey);
   }
-  const converted = raw.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-  return `WEBVTT\n\n${converted}`;
+  vttCache.set(url, vtt);
+  return vtt;
 }
 
 export async function translateTexts({ texts, sourceLang = 'en', targetLang }) {

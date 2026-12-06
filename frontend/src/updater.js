@@ -161,7 +161,13 @@ export async function checkForAppUpdate() {
           message: 'New update ready — Restart',
           applyUpdate: async () => {
             await update.downloadAndInstall();
-            await relaunch();
+            // On Windows, NSIS/MSI installers already exit and relaunch the app;
+            // calling relaunch() immediately races the installer or reopens the old binary.
+            const isWindows =
+              typeof navigator !== 'undefined' && /win/i.test(navigator.userAgent || '');
+            if (!isWindows) {
+              await relaunch();
+            }
           },
         };
       }
@@ -171,12 +177,15 @@ export async function checkForAppUpdate() {
         updateAvailable: false,
         message: 'Already up to date.',
       };
-    } catch {
+    } catch (err) {
+      const detail = String(err?.message || err || '').trim();
       return {
         supported: true,
         platform: 'tauri',
         updateAvailable: false,
-        message: 'Already up to date.',
+        message: detail
+          ? `Unable to check for updates (${detail})`
+          : 'Unable to reach update server.',
       };
     }
   }

@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Hls from 'hls.js';
-import { fetchOpenSubtitles, fetchSubtitleVtt, translateTexts } from '../api';
+import {
+  fetchOpenSubtitles,
+  fetchSubtitleVtt,
+  getCachedProviders,
+  prefetchStreams,
+  translateTexts,
+} from '../api';
+import { getDisabledProvidersSync } from '../native/storage';
 import { getPlatform } from '../native/platform';
 import {
   createCapacitorHlsLoader,
@@ -620,6 +626,11 @@ export default function StreamPlayer({
       });
   }, [activeStream]);
 
+  const nextEpisodePrefetchedRef = useRef('');
+  useEffect(() => {
+    nextEpisodePrefetchedRef.current = '';
+  }, [tmdbId, season, episode]);
+
   useEffect(() => {
     if (!tmdbId) {
       setOpenSubtitles([]);
@@ -710,6 +721,25 @@ export default function StreamPlayer({
     );
   }, [captionOptions, subSearchQuery]);
 
+  const prefetchedSubUrlRef = useRef('');
+  useEffect(() => {
+    if (!allSubTracks.length) return;
+    let preferredIso = 'en';
+    try {
+      preferredIso = localStorage.getItem('primestream:preferred-sub-iso2') || 'en';
+    } catch {
+      // Ignore storage errors
+    }
+    const candidate =
+      allSubTracks.find((t) => t.iso2 === preferredIso) ||
+      allSubTracks.find((t) => t.iso2 === 'en') ||
+      allSubTracks[0];
+    if (candidate?.url && prefetchedSubUrlRef.current !== candidate.url) {
+      prefetchedSubUrlRef.current = candidate.url;
+      fetchSubtitleVtt(candidate.url, candidate.headers).catch(() => {});
+    }
+  }, [allSubTracks]);
+
   const activeTrack = useMemo(
     () => allSubTracks.find((t) => t.key === activeSubKey) || null,
     [allSubTracks, activeSubKey]
@@ -719,6 +749,13 @@ export default function StreamPlayer({
     if (!activeTrack) {
       setParsedCues([]);
       return undefined;
+    }
+    try {
+      if (activeTrack.iso2) {
+        localStorage.setItem('primestream:preferred-sub-iso2', activeTrack.iso2);
+      }
+    } catch {
+      // Ignore storage errors
     }
     let cancelled = false;
     fetchSubtitleVtt(activeTrack.url, activeTrack.headers)
@@ -993,157 +1030,170 @@ export default function StreamPlayer({
       /\.m3u8(\?|$)/i.test(activeStream.url) ||
       /^(hls|m3u8)$/i.test(String(activeStream.type || activeStream.format || ''));
     const isCapacitor = getPlatform() === 'capacitor';
-    if (isHls && Hls.isSupported()) {
-      hls = new Hls({
-        enableWorker: !isCapacitor,
-        ...(isCapacitor ? { loader: createCapacitorHlsLoader(activeStream.headers || {}) } : {}),
-        startFragPrefetch: true,
-        testBandwidth: false,
-        lowLatencyMode: false,
-        maxBufferLength: 24,
-        maxMaxBufferLength: 60,
-        maxBufferHole: 0.5,
-        capLevelToPlayerSize: true,
-        autoLevelCapping: -1,
-        startLevel: 0,
-        abrEwmaDefaultEstimate: estimateConnectionBps(),
-        abrBandWidthFactor: 0.9,
-        abrBandWidthUpFactor: 0.75,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(playbackUrl);
-      hls.attachMedia(video);
-      const syncHlsAudioTracks = () => {
-        const tracks = hls.audioTracks || [];
-        setHlsAudioTracks(tracks);
-        if (tracks.length > 1) {
-          const desiredLang = String(
-            detectStreamLanguage(activeStreamRef.current || {}) || ''
-          ).toLowerCase();
-          if (desiredLang && desiredLang !== 'original' && desiredLang !== 'multi') {
-            const curTrack = tracks[hls.audioTrack];
-            const curText = `${curTrack?.name || ''} ${curTrack?.lang || ''}`.toLowerCase();
-            if (!curText.includes(desiredLang)) {
-              const matchIdx = tracks.findIndex((t) =>
-                `${t?.name || ''} ${t?.lang || ''}`.toLowerCase().includes(desiredLang)
-              );
-              if (matchIdx !== -1 && matchIdx !== hls.audioTrack) {
-                hls.audioTrack = matchIdx;
+    let cancelled = false;
+
+    const fallbackDirectPlay = () => {
+      if (cancelled) return;
+      video.src = playbackUrl;
+      video.playbackRate = speed;
+      video.play().catch(() => {});
+    };
+
+    if (isHls) {
+      import('hls.js')
+        .then(({ default: Hls }) => {
+          if (cancelled) return;
+          if (!Hls.isSupported()) {
+            fallbackDirectPlay();
+            return;
+          }
+          hls = new Hls({
+            enableWorker: !isCapacitor,
+            ...(isCapacitor ? { loader: createCapacitorHlsLoader(activeStream.headers || {}) } : {}),
+            startFragPrefetch: true,
+            testBandwidth: false,
+            lowLatencyMode: false,
+            maxBufferLength: 24,
+            maxMaxBufferLength: 60,
+            maxBufferHole: 0.5,
+            capLevelToPlayerSize: true,
+            autoLevelCapping: -1,
+            startLevel: 0,
+            abrEwmaDefaultEstimate: estimateConnectionBps(),
+            abrBandWidthFactor: 0.9,
+            abrBandWidthUpFactor: 0.75,
+          });
+          hlsRef.current = hls;
+          hls.loadSource(playbackUrl);
+          hls.attachMedia(video);
+          const syncHlsAudioTracks = () => {
+            const tracks = hls.audioTracks || [];
+            setHlsAudioTracks(tracks);
+            if (tracks.length > 1) {
+              const desiredLang = String(
+                detectStreamLanguage(activeStreamRef.current || {}) || ''
+              ).toLowerCase();
+              if (desiredLang && desiredLang !== 'original' && desiredLang !== 'multi') {
+                const curTrack = tracks[hls.audioTrack];
+                const curText = `${curTrack?.name || ''} ${curTrack?.lang || ''}`.toLowerCase();
+                if (!curText.includes(desiredLang)) {
+                  const matchIdx = tracks.findIndex((t) =>
+                    `${t?.name || ''} ${t?.lang || ''}`.toLowerCase().includes(desiredLang)
+                  );
+                  if (matchIdx !== -1 && matchIdx !== hls.audioTrack) {
+                    hls.audioTrack = matchIdx;
+                  }
+                }
               }
             }
-          }
-        }
-        setActiveHlsAudio(hls.audioTrack >= 0 ? hls.audioTrack : 0);
-      };
+            setActiveHlsAudio(hls.audioTrack >= 0 ? hls.audioTrack : 0);
+          };
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
-        const levels = data.levels || [];
-        setHlsLevels(levels);
-        const lockedMode = resolutionModeRef.current;
-        if (lockedMode !== 'auto' && levels.length > 1) {
-          const matchIdx = levels.findIndex(
-            (lvl, idx) => getHlsLevelQualityLabel(lvl, idx) === lockedMode
-          );
-          if (matchIdx !== -1) {
-            hls.currentLevel = matchIdx;
-            setActiveHlsLevel(matchIdx);
-          } else {
-            hls.currentLevel = -1;
-            setActiveHlsLevel(-1);
-          }
-        } else {
-          if (levels.length > 1) {
-            let fastStartIdx = 0;
-            let bestH = Infinity;
-            levels.forEach((lvl, idx) => {
-              const h = Number(lvl?.height) || 0;
-              if (h >= 480 && h < bestH) {
-                bestH = h;
-                fastStartIdx = idx;
+          hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+            const levels = data.levels || [];
+            setHlsLevels(levels);
+            const lockedMode = resolutionModeRef.current;
+            if (lockedMode !== 'auto' && levels.length > 1) {
+              const matchIdx = levels.findIndex(
+                (lvl, idx) => getHlsLevelQualityLabel(lvl, idx) === lockedMode
+              );
+              if (matchIdx !== -1) {
+                hls.currentLevel = matchIdx;
+                setActiveHlsLevel(matchIdx);
+              } else {
+                hls.currentLevel = -1;
+                setActiveHlsLevel(-1);
               }
-            });
-            hls.startLevel = fastStartIdx;
-            hls.nextLoadLevel = fastStartIdx;
-          }
-          hls.currentLevel = -1;
-          setActiveHlsLevel(-1);
-        }
-        syncHlsAudioTracks();
-        video.playbackRate = speed;
-        video.play().catch(() => {});
-      });
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
-        const levels = hls.levels || [];
-        const lvl = levels[data.level];
-        if (lvl) {
-          setAutoCurrentQuality(getHlsLevelQualityLabel(lvl, data.level));
-        }
-      });
-      hls.on(Hls.Events.FRAG_BUFFERED, () => {
-        if (hasBufferedAhead(video) && (videoBufferingRef.current || !videoReadyRef.current)) {
-          const dur = video.duration;
-          if (!Number.isFinite(dur) || dur <= 0 || dur >= MIN_DURATION_SEC) {
-            setVideoReady(true);
-            setVideoBuffering(false);
-          }
-        }
-      });
-      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
-        syncHlsAudioTracks();
-      });
-      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_, data) => {
-        if (typeof data?.id === 'number') {
-          setActiveHlsAudio(data.id);
-        }
-      });
-      let hlsRetries = 0;
-      let mediaRetries = 0;
-      hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsRetries < 1) {
-            hlsRetries += 1;
-            hls.startLoad();
-            return;
-          }
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 1) {
-            mediaRetries += 1;
-            hls.recoverMediaError();
-            return;
-          }
-          if (isCapacitor && hasCustomPlaybackHeaders(activeStreamRef.current)) {
-            const curStream = activeStreamRef.current;
-            setNativePlayerActive(true);
-            launchCapacitorNativePlayer(curStream, {
-              title: titleRef.current || '',
-              subtitle: subtitleRef.current || '',
-              startAtSec: video.currentTime || initialTimeRef.current || 0,
-              onTimeUpdate: (sec) => {
-                if (onProgressRef.current && Number.isFinite(sec)) {
-                  onProgressRef.current({ currentTime: sec, duration: 0 });
-                }
-              },
-              onExit: () => {
-                setNativePlayerActive(false);
-                onCloseRef.current?.();
-              },
-            }).catch(() => {
-              setNativePlayerActive(false);
+            } else {
+              if (levels.length > 1) {
+                let fastStartIdx = 0;
+                let bestH = Infinity;
+                levels.forEach((lvl, idx) => {
+                  const h = Number(lvl?.height) || 0;
+                  if (h >= 480 && h < bestH) {
+                    bestH = h;
+                    fastStartIdx = idx;
+                  }
+                });
+                hls.startLevel = fastStartIdx;
+                hls.nextLoadLevel = fastStartIdx;
+              }
+              hls.currentLevel = -1;
+              setActiveHlsLevel(-1);
+            }
+            syncHlsAudioTracks();
+            video.playbackRate = speed;
+            video.play().catch(() => {});
+          });
+          hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
+            const levels = hls.levels || [];
+            const lvl = levels[data.level];
+            if (lvl) {
+              setAutoCurrentQuality(getHlsLevelQualityLabel(lvl, data.level));
+            }
+          });
+          hls.on(Hls.Events.FRAG_BUFFERED, () => {
+            if (hasBufferedAhead(video) && (videoBufferingRef.current || !videoReadyRef.current)) {
+              const dur = video.duration;
+              if (!Number.isFinite(dur) || dur <= 0 || dur >= MIN_DURATION_SEC) {
+                setVideoReady(true);
+                setVideoBuffering(false);
+              }
+            }
+          });
+          hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
+            syncHlsAudioTracks();
+          });
+          hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_, data) => {
+            if (typeof data?.id === 'number') {
+              setActiveHlsAudio(data.id);
+            }
+          });
+          let hlsRetries = 0;
+          let mediaRetries = 0;
+          hls.on(Hls.Events.ERROR, (_, data) => {
+            if (data.fatal) {
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsRetries < 1) {
+                hlsRetries += 1;
+                hls.startLoad();
+                return;
+              }
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 1) {
+                mediaRetries += 1;
+                hls.recoverMediaError();
+                return;
+              }
+              if (isCapacitor && hasCustomPlaybackHeaders(activeStreamRef.current)) {
+                const curStream = activeStreamRef.current;
+                setNativePlayerActive(true);
+                launchCapacitorNativePlayer(curStream, {
+                  title: titleRef.current || '',
+                  subtitle: subtitleRef.current || '',
+                  startAtSec: video.currentTime || initialTimeRef.current || 0,
+                  onTimeUpdate: (sec) => {
+                    if (onProgressRef.current && Number.isFinite(sec)) {
+                      onProgressRef.current({ currentTime: sec, duration: 0 });
+                    }
+                  },
+                  onExit: () => {
+                    setNativePlayerActive(false);
+                    onCloseRef.current?.();
+                  },
+                }).catch(() => {
+                  setNativePlayerActive(false);
+                  markUnavailableAndAdvance(activeIndex, 'Stream error');
+                });
+                return;
+              }
               markUnavailableAndAdvance(activeIndex, 'Stream error');
-            });
-            return;
-          }
-          markUnavailableAndAdvance(activeIndex, 'Stream error');
-        }
-      });
-    } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
-      // Native HLS playback for iOS / iPadOS WKWebView and Safari
-      video.src = playbackUrl;
-      video.playbackRate = speed;
-      video.play().catch(() => {});
+            }
+          });
+        })
+        .catch(() => {
+          fallbackDirectPlay();
+        });
     } else {
-      video.src = playbackUrl;
-      video.playbackRate = speed;
-      video.play().catch(() => {});
+      fallbackDirectPlay();
     }
 
     const conn =
@@ -1175,6 +1225,7 @@ export default function StreamPlayer({
     conn?.addEventListener?.('change', handleNetworkChange);
 
     return () => {
+      cancelled = true;
       conn?.removeEventListener?.('change', handleNetworkChange);
       if (hls) hls.destroy();
       hlsRef.current = null;
@@ -2145,6 +2196,49 @@ export default function StreamPlayer({
               (hasBufferedAhead(v) || (!v.paused && v.currentTime > prevT + 0.05))
             ) {
               markVideoPlayable(v);
+            }
+            if (
+              mediaType === 'tv' &&
+              nextEpisode &&
+              v.duration > 60 &&
+              (v.currentTime / v.duration >= 0.7 || v.duration - v.currentTime <= 300)
+            ) {
+              const nextS = nextEpisode.seasonNumber || season || 1;
+              const nextE = nextEpisode.episodeNumber;
+              const nextKey = `${tmdbId}:${nextS}:${nextE}`;
+              if (nextEpisodePrefetchedRef.current !== nextKey) {
+                nextEpisodePrefetchedRef.current = nextKey;
+                const disabledSet = new Set(getDisabledProvidersSync());
+                const priorityIds = [
+                  'tyvrel',
+                  'fendrix',
+                  'karnis',
+                  'maelith',
+                  'nyxora',
+                  'esvyl',
+                  'fastrion',
+                  'zevran',
+                ];
+                const available = getCachedProviders()
+                  .filter(
+                    (p) =>
+                      !disabledSet.has(p.id) &&
+                      p.id !== 'brellor' &&
+                      (!p.supportedTypes?.length || p.supportedTypes.includes('tv'))
+                  )
+                  .map((p) => p.id);
+                const targetIds = priorityIds.filter((id) => available.includes(id)).slice(0, 6);
+                const finalIds = targetIds.length ? targetIds : available.slice(0, 6);
+                if (finalIds.length) {
+                  prefetchStreams({
+                    providerIds: finalIds,
+                    tmdbId: String(tmdbId),
+                    mediaType: 'tv',
+                    season: nextS,
+                    episode: nextE,
+                  }).catch(() => {});
+                }
+              }
             }
             if (hudVisibleRef.current && v.buffered?.length && v.duration > 0) {
               const end = v.buffered.end(v.buffered.length - 1);

@@ -98,17 +98,28 @@ export default function TitleDetail({
             .map((p) => p.id);
     if (!targetProviders.length) return undefined;
 
+    const recentTvMatch =
+      item.mediaType === 'tv'
+        ? (recentWatched || []).find(
+            (r) => String(r.id) === normalizedId && r.mediaType === 'tv'
+          )
+        : null;
+    const prefetchSeason =
+      item.mediaType === 'tv' ? recentTvMatch?.season || seasonNum || 1 : undefined;
+    const prefetchEpisode =
+      item.mediaType === 'tv' ? recentTvMatch?.episode || 1 : undefined;
+
     const timer = setTimeout(() => {
       prefetchStreams({
         providerIds: targetProviders,
         tmdbId: normalizedId,
         mediaType: item.mediaType,
-        season: item.mediaType === 'tv' ? seasonNum || 1 : undefined,
-        episode: item.mediaType === 'tv' ? 1 : undefined,
+        season: prefetchSeason,
+        episode: prefetchEpisode,
       });
     }, 350);
     return () => clearTimeout(timer);
-  }, [normalizedId, item.mediaType, seasonNum, providers, selectedProvider, trailerSuspended]);
+  }, [normalizedId, item.mediaType, seasonNum, providers, selectedProvider, trailerSuspended, recentWatched]);
 
   useEffect(() => {
     setReadyTrailerKey(null);
