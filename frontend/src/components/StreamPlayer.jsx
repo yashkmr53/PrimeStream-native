@@ -549,13 +549,6 @@ export default function StreamPlayer({
     );
   }, []);
 
-  const availableResolutions = useMemo(() => {
-    const unique = new Set(
-      enrichedStreams.filter((s) => !unavailableMap[s.idx]).map((s) => s.qualityLabel)
-    );
-    return Array.from(unique).sort((a, b) => qualityRank(b) - qualityRank(a));
-  }, [enrichedStreams, unavailableMap]);
-
   const hlsLevelMap = useMemo(() => {
     const map = new Map();
     if (hlsLevels.length <= 1) return map;
@@ -571,14 +564,16 @@ export default function StreamPlayer({
   }, [hlsLevels]);
 
   const resolutionOptions = useMemo(() => {
-    const unique = new Set(availableResolutions.filter((q) => q !== 'Auto'));
-    for (const label of hlsLevelMap.keys()) {
-      if (label !== 'Auto') unique.add(label);
+    if (hlsLevelMap.size > 0) {
+      const sorted = Array.from(hlsLevelMap.keys())
+        .filter((q) => q !== 'Auto')
+        .sort((a, b) => qualityRank(b) - qualityRank(a));
+      sorted.unshift('Auto');
+      return sorted;
     }
-    const sorted = Array.from(unique).sort((a, b) => qualityRank(b) - qualityRank(a));
-    sorted.unshift('Auto');
-    return sorted;
-  }, [availableResolutions, hlsLevelMap]);
+    const q = enrichedStreams[activeIndex]?.qualityLabel;
+    return q && q !== 'Auto' ? [q] : ['Auto'];
+  }, [hlsLevelMap, enrichedStreams, activeIndex]);
 
   const liveAutoQuality = useMemo(() => {
     if (hlsLevels.length > 1) {
@@ -1394,20 +1389,6 @@ export default function StreamPlayer({
     onEnterPip?.('mini');
   }
 
-  function handleSelectQualityLabel(label) {
-    const currentLang = enrichedStreams[activeIndex]?.languageLabel;
-    const match =
-      enrichedStreams.find(
-        (s) => !unavailableMap[s.idx] && s.qualityLabel === label && s.languageLabel === currentLang
-      ) || enrichedStreams.find((s) => !unavailableMap[s.idx] && s.qualityLabel === label);
-    if (match && match.idx !== activeIndex) {
-      const pos = videoRef.current?.currentTime || 0;
-      if (pos > 5) seamlessSeekRef.current = pos;
-      onSelectIndex(match.idx);
-    }
-    setOpenMenu(null);
-  }
-
   function handleSelectResolution(label) {
     if (label === 'Auto') {
       setResolutionMode('auto');
@@ -1418,35 +1399,17 @@ export default function StreamPlayer({
         hlsRef.current.currentLevel = -1;
       }
       setActiveHlsLevel(-1);
-      if (hlsLevels.length <= 1 && enrichedStreams.length > 1) {
-        const bps = estimateConnectionBps();
-        const bestAuto =
-          bps < 3500000
-            ? enrichedStreams.find(
-                (s) =>
-                  !unavailableMap[s.idx] &&
-                  (/\.m3u8(\?|$)/i.test(s.url || '') || qualityRank(s.qualityLabel) <= qualityRank('720p'))
-              )
-            : enrichedStreams.find((s) => !unavailableMap[s.idx]);
-        if (bestAuto && bestAuto.idx !== activeIndex) {
-          const pos = videoRef.current?.currentTime || 0;
-          if (pos > 5) seamlessSeekRef.current = pos;
-          onSelectIndex(bestAuto.idx);
-        }
-      }
       setOpenMenu(null);
       return;
     }
 
-    setResolutionMode(label);
     const hlsMatch = hlsLevels.length > 1 ? hlsLevelMap.get(label) : null;
     if (hlsMatch) {
+      setResolutionMode(label);
       if (hlsRef.current) hlsRef.current.currentLevel = hlsMatch.hlsIndex;
       setActiveHlsLevel(hlsMatch.hlsIndex);
-      setOpenMenu(null);
-      return;
     }
-    handleSelectQualityLabel(label);
+    setOpenMenu(null);
   }
 
   function getRatioFromPointer(clientX, clientY, el) {
