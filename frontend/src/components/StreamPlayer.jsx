@@ -1004,10 +1004,11 @@ export default function StreamPlayer({
         maxMaxBufferLength: 60,
         maxBufferHole: 0.5,
         capLevelToPlayerSize: true,
-        startLevel: -1,
+        autoLevelCapping: -1,
+        startLevel: 0,
         abrEwmaDefaultEstimate: estimateConnectionBps(),
         abrBandWidthFactor: 0.9,
-        abrBandWidthUpFactor: 0.7,
+        abrBandWidthUpFactor: 0.75,
       });
       hlsRef.current = hls;
       hls.loadSource(playbackUrl);
@@ -1051,6 +1052,19 @@ export default function StreamPlayer({
             setActiveHlsLevel(-1);
           }
         } else {
+          if (levels.length > 1) {
+            let fastStartIdx = 0;
+            let bestH = Infinity;
+            levels.forEach((lvl, idx) => {
+              const h = Number(lvl?.height) || 0;
+              if (h >= 480 && h < bestH) {
+                bestH = h;
+                fastStartIdx = idx;
+              }
+            });
+            hls.startLevel = fastStartIdx;
+            hls.nextLoadLevel = fastStartIdx;
+          }
           hls.currentLevel = -1;
           setActiveHlsLevel(-1);
         }
