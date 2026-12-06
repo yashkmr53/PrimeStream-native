@@ -74,8 +74,16 @@ export default function HeroCarousel({
     >
       <div className="atv-hero-slides">
         {items.map((item, idx) => {
+          const total = items.length;
           const isActive = idx === activeIndex;
-          const imgSrc = !brokenIds.has(item.id) ? item.backdropUrl || item.posterUrl : null;
+          const isAdjacent =
+            total <= 3 ||
+            idx === (activeIndex + 1) % total ||
+            idx === (activeIndex - 1 + total) % total;
+          const imgSrc =
+            (isActive || isAdjacent) && !brokenIds.has(item.id)
+              ? item.backdropUrl || item.posterUrl
+              : null;
           const isSlideTrailerReady =
             isActive && !pausedExternal && Boolean(item.trailerKey) && readyTrailerKey === item.trailerKey;
 

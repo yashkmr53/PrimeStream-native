@@ -176,13 +176,21 @@ public class LocalStreamProxyPlugin extends Plugin {
             respHead.append("HTTP/1.1 ").append(status).append(" OK\r\n");
             respHead.append("Content-Type: ").append(contentType).append("\r\n");
             respHead.append("Access-Control-Allow-Origin: *\r\n");
+            respHead.append("Access-Control-Expose-Headers: *\r\n");
             respHead.append("Connection: close\r\n");
 
+            boolean hasAcceptRanges = false;
             for (String hName : new String[] { "Content-Length", "Content-Range", "Accept-Ranges" }) {
                 String hVal = conn.getHeaderField(hName);
                 if (hVal != null && !hVal.isEmpty()) {
+                    if ("Accept-Ranges".equalsIgnoreCase(hName)) {
+                        hasAcceptRanges = true;
+                    }
                     respHead.append(hName).append(": ").append(hVal).append("\r\n");
                 }
+            }
+            if (!hasAcceptRanges) {
+                respHead.append("Accept-Ranges: bytes\r\n");
             }
             respHead.append("\r\n");
             out.write(respHead.toString().getBytes(StandardCharsets.US_ASCII));

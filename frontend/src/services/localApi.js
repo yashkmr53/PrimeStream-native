@@ -1,7 +1,6 @@
 import { nativeFetch } from '../native/httpClient';
 import { idbGet, idbSet } from '../native/storage';
 import { getCachedProvidersMetaSync, listProviders } from './providerManager';
-import { probeStreamUrl, runProvidersBatch } from './scraperEngine';
 import {
   fetchOpenSubtitlesData,
   getTmdbDetails,
@@ -10,6 +9,14 @@ import {
   searchTmdbItems,
   translateCueTexts,
 } from './tmdbService';
+
+let scraperModPromise = null;
+function loadScraperEngine() {
+  if (!scraperModPromise) {
+    scraperModPromise = import('./scraperEngine');
+  }
+  return scraperModPromise;
+}
 
 const HOME_CACHE_KEY = 'primestream:home-feed:v1';
 const detailsCache = new Map();
@@ -132,7 +139,8 @@ export async function fetchTmdbSeason(id, season = 1, apiKey = '') {
   return data;
 }
 
-export function runScraperTest(payload) {
+export async function runScraperTest(payload) {
+  const { runProvidersBatch } = await loadScraperEngine();
   return runProvidersBatch(payload);
 }
 
@@ -158,15 +166,18 @@ export function prefetchStreams({ providerIds, tmdbId, mediaType = 'movie', seas
   if (existing) return Promise.resolve(existing);
   if (prefetchInflight.has(key)) return prefetchInflight.get(key);
 
-  const p = runProvidersBatch({
-    providerIds,
-    tmdbId,
-    mediaType,
-    season,
-    episode,
-    timeoutMs: 6000,
-    probeStreams: false,
-  })
+  const p = loadScraperEngine()
+    .then(({ runProvidersBatch }) =>
+      runProvidersBatch({
+        providerIds,
+        tmdbId,
+        mediaType,
+        season,
+        episode,
+        timeoutMs: 6000,
+        probeStreams: false,
+      })
+    )
     .then((data) => {
       const hasStreams = (data?.results || []).some((r) => r.streams?.length);
       if (hasStreams) {
@@ -183,7 +194,8 @@ export function prefetchStreams({ providerIds, tmdbId, mediaType = 'movie', seas
   return p;
 }
 
-export function probeStream(url, headers = {}) {
+export async function probeStream(url, headers = {}) {
+  const { probeStreamUrl } = await loadScraperEngine();
   return probeStreamUrl(url, headers);
 }
 

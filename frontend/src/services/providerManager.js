@@ -297,10 +297,16 @@ export async function listProviders({ refresh = false } = {}) {
   }
 
   const existing = await getProviderBundle();
+  const desiredRepoKey = resolveProviderRepoList().join(', ');
   if (existing?.providers?.length) {
+    const repoChanged = Boolean(desiredRepoKey) && existing.repoUrl !== desiredRepoKey;
+    if (repoChanged) {
+      const bundle = await syncProviders({ force: true }).catch(() => null);
+      if (bundle?.providers?.length) return bundle.providers;
+    }
     const age = Date.now() - (existing.syncedAt || 0);
     const maxAge = existing.partial ? 60_000 : AUTO_REFRESH_AGE_MS;
-    if (age > maxAge && resolveProviderRepoList().length) {
+    if (age > maxAge && desiredRepoKey) {
       syncProviders({ force: false }).catch(() => {});
     }
     return existing.providers;

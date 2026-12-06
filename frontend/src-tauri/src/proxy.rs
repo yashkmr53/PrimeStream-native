@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{BufReader, Read};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::State;
@@ -304,14 +304,33 @@ pub fn start_proxy_server() -> u16 {
         .build()
         .expect("Failed to build reqwest client");
     let playlist_cache: PlaylistCache = Arc::new(Mutex::new(HashMap::new()));
+    let (tx, rx) = mpsc::channel::<tiny_http::Request>();
+    let shared_rx = Arc::new(Mutex::new(rx));
+
+    let worker_count = 20;
+    for _ in 0..worker_count {
+        let rx_clone = Arc::clone(&shared_rx);
+        let client_clone = client.clone();
+        let cache_clone = Arc::clone(&playlist_cache);
+        thread::spawn(move || loop {
+            let req = {
+                let Ok(guard) = rx_clone.lock() else {
+                    break;
+                };
+                guard.recv()
+            };
+            match req {
+                Ok(request) => handle_request(request, &client_clone, port, &cache_clone),
+                Err(_) => break,
+            }
+        });
+    }
 
     thread::spawn(move || {
         for request in server.incoming_requests() {
-            let client_clone = client.clone();
-            let cache_clone = Arc::clone(&playlist_cache);
-            thread::spawn(move || {
-                handle_request(request, &client_clone, port, &cache_clone);
-            });
+            if tx.send(request).is_err() {
+                break;
+            }
         }
     });
 

@@ -290,9 +290,9 @@ export default function App() {
         episode: target.episode,
         targetTitle: target.title,
         timeoutMs: 6500,
-        probeStreams: !replaceExisting,
+        probeStreams: false,
         onProviderResult: (res) => {
-          if (playbackSessionRef.current !== sessionId || streamedEarly || !replaceExisting) return;
+          if (playbackSessionRef.current !== sessionId) return;
           const quickStreams = (res.streams || []).map((s) => ({
             ...s,
             providerId: res.providerId,
@@ -300,6 +300,15 @@ export default function App() {
           }));
           if (!quickStreams.length) return;
           quickStreams.sort((a, b) => scoreStreamForBrowser(b) - scoreStreamForBrowser(a));
+          if (!replaceExisting) {
+            setStreams((prev) => {
+              const seen = new Set(prev.map((s) => s.url));
+              const extras = quickStreams.filter((s) => !seen.has(s.url));
+              return extras.length ? [...prev, ...extras] : prev;
+            });
+            return;
+          }
+          if (streamedEarly) return;
           streamedEarly = true;
           setStreams(quickStreams);
           setActiveStreamIndex(0);
@@ -326,17 +335,15 @@ export default function App() {
       incoming.sort((a, b) => scoreStreamForBrowser(b) - scoreStreamForBrowser(a));
 
       if (incoming.length) {
-        if (replaceExisting && streamedEarly) {
+        if ((replaceExisting && streamedEarly) || !replaceExisting) {
           setStreams((prev) => {
             const seen = new Set(prev.map((s) => s.url));
             const extras = incoming.filter((s) => !seen.has(s.url));
             return extras.length ? [...prev, ...extras] : prev;
           });
         } else {
-          setStreams((prev) => (replaceExisting ? incoming : [...prev, ...incoming]));
-          if (replaceExisting) {
-            setActiveStreamIndex(0);
-          }
+          setStreams(incoming);
+          setActiveStreamIndex(0);
         }
       }
       return incoming;
