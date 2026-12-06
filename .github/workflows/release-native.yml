@@ -20,7 +20,7 @@ jobs:
         with:
           name: PrimeStream ${{ github.ref_name }}
           body: 'Automated cross-platform release for PrimeStream.'
-          draft: false
+          draft: true
           prerelease: false
 
   android:
@@ -147,7 +147,7 @@ jobs:
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
           releaseName: 'PrimeStream v__VERSION__'
           releaseBody: 'Automated cross-platform desktop & Android release for PrimeStream.'
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
 
@@ -207,3 +207,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: frontend/PrimeStream-unsigned.ipa
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [android, desktop, ios]
+    if: startsWith(github.ref, 'refs/tags/') && !failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish release once all assets & latest.json are uploaded
+        uses: softprops/action-gh-release@v2
+        with:
+          name: PrimeStream ${{ github.ref_name }}
+          body: 'Automated cross-platform desktop & mobile release for PrimeStream.'
+          draft: false
+          prerelease: false

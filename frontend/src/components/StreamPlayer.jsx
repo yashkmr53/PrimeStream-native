@@ -2363,37 +2363,37 @@ export default function StreamPlayer({
           }}
           onLoadedMetadata={(e) => {
             const v = e.currentTarget;
-            const dur = v.duration;
-            setDuration(Number.isFinite(dur) ? dur : 0);
-            if (Number.isFinite(dur) && dur > 0 && dur < MIN_DURATION_SEC) {
-              setVideoReady(false);
-              setVideoBuffering(true);
-              markUnavailableAndAdvance(activeIndex, '< 5 min');
-              return;
-            }
-            const maxAllowedSec = runtime > 20 ? Math.max(runtime * 60 * 2.2, 5 * 3600) : 5 * 3600;
-            const remainingSources = streams.filter((_, i) => !unavailableRef.current[i]).length;
-            if (Number.isFinite(dur) && dur > maxAllowedSec && remainingSources > 1) {
-              setVideoReady(false);
-              setVideoBuffering(true);
-              markUnavailableAndAdvance(activeIndex, 'Duration mismatch');
-              return;
-            }
-            if (
-              mediaType === 'movie' &&
-              runtime >= 45 &&
-              Number.isFinite(dur) &&
-              dur > 60 &&
-              remainingSources > 1
-            ) {
-              const expectedSec = runtime * 60;
-              if (Math.abs(dur - expectedSec) / expectedSec > 0.35) {
+            const checkMismatch = (dur) => {
+              if (!Number.isFinite(dur) || dur <= 0) return false;
+              const remainingSources = streams.filter((_, i) => !unavailableRef.current[i]).length;
+              const hasAlternatives = remainingSources > 1 || hasMoreSources || loadingStreams;
+              if (dur < MIN_DURATION_SEC) {
                 setVideoReady(false);
                 setVideoBuffering(true);
-                markUnavailableAndAdvance(activeIndex, 'Runtime mismatch');
-                return;
+                markUnavailableAndAdvance(activeIndex, '< 5 min');
+                return true;
               }
-            }
+              const maxAllowedSec = runtime > 20 ? Math.max(runtime * 60 * 2.2, 5 * 3600) : 5 * 3600;
+              if (dur > maxAllowedSec && hasAlternatives) {
+                setVideoReady(false);
+                setVideoBuffering(true);
+                markUnavailableAndAdvance(activeIndex, 'Duration mismatch');
+                return true;
+              }
+              if (mediaType === 'movie' && runtime >= 45 && dur > 60 && hasAlternatives) {
+                const expectedSec = runtime * 60;
+                if (Math.abs(dur - expectedSec) / expectedSec > 0.35) {
+                  setVideoReady(false);
+                  setVideoBuffering(true);
+                  markUnavailableAndAdvance(activeIndex, 'Runtime mismatch');
+                  return true;
+                }
+              }
+              return false;
+            };
+            const dur = v.duration;
+            setDuration(Number.isFinite(dur) ? dur : 0);
+            if (checkMismatch(dur)) return;
             if (seamlessSeekRef.current > 1 && (!Number.isFinite(dur) || dur <= 0 || seamlessSeekRef.current < dur - 5)) {
               const targetSeek = seamlessSeekRef.current;
               seamlessSeekRef.current = 0;
@@ -2410,6 +2410,22 @@ export default function StreamPlayer({
               resumeAppliedRef.current = true;
               v.currentTime = initialTime;
               setCurrentTime(initialTime);
+            }
+          }}
+          onDurationChange={(e) => {
+            const v = e.currentTarget;
+            const dur = v.duration;
+            if (!Number.isFinite(dur) || dur <= 0) return;
+            setDuration(dur);
+            const remainingSources = streams.filter((_, i) => !unavailableRef.current[i]).length;
+            const hasAlternatives = remainingSources > 1 || hasMoreSources || loadingStreams;
+            if (mediaType === 'movie' && runtime >= 45 && dur > 60 && hasAlternatives) {
+              const expectedSec = runtime * 60;
+              if (Math.abs(dur - expectedSec) / expectedSec > 0.35) {
+                setVideoReady(false);
+                setVideoBuffering(true);
+                markUnavailableAndAdvance(activeIndex, 'Runtime mismatch');
+              }
             }
           }}
           onEnded={() => {

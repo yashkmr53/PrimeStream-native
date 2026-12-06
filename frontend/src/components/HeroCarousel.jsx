@@ -173,6 +173,7 @@ export default function HeroCarousel({
                   posterUrl: current.posterUrl || null,
                   backdropUrl: current.backdropUrl || null,
                   year: current.year || '',
+                  runtime: current.runtime || 0,
                   rating: current.rating ?? null,
                   overview: current.overview || '',
                   mediaType: current.mediaType,

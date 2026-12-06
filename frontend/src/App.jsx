@@ -526,7 +526,7 @@ export default function App() {
         });
       }
 
-      if (!target.logoUrl || !target.posterUrl) {
+      if (!target.logoUrl || !target.posterUrl || (target.mediaType === 'movie' && !target.runtime)) {
         fetchTmdbDetails(target.tmdbId, target.mediaType)
           .then((details) => {
             if (playbackSessionRef.current === sessionId && details) {
@@ -539,6 +539,7 @@ export default function App() {
                       posterUrl: details.posterUrl || prev.posterUrl,
                       backdropUrl: details.backdropUrl || prev.backdropUrl,
                       year: details.year || prev.year,
+                      runtime: details.runtime || prev.runtime || 0,
                       rating: details.rating ?? prev.rating,
                       overview: details.overview || prev.overview,
                     }

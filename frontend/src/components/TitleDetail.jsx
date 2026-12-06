@@ -306,6 +306,7 @@ export default function TitleDetail({
                   posterUrl: info.posterUrl || null,
                   backdropUrl: info.backdropUrl || null,
                   year: info.year || '',
+                  runtime: info.runtime || 0,
                   rating: info.rating ?? null,
                   overview: info.overview || '',
                   mediaType: info.mediaType,
