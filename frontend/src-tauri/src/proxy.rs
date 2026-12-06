@@ -132,7 +132,7 @@ fn handle_request(
 <html>
 <head><meta charset="utf-8"><style>html,body,iframe{{margin:0;padding:0;width:100%;height:100%;border:0;background:#000;overflow:hidden;}}</style></head>
 <body>
-<iframe id="yt" src="https://www.youtube-nocookie.com/embed/{key}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=0&playsinline=1&enablejsapi=1&origin=http://127.0.0.1:{port}" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+<iframe id="yt" src="https://www.youtube-nocookie.com/embed/{key}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=0&playsinline=1&loop=1&playlist={key}&enablejsapi=1&origin=http://127.0.0.1:{port}" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe>
 <script>
 var yt=document.getElementById('yt');
 window.addEventListener('message',function(e){{

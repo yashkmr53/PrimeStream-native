@@ -251,13 +251,13 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
   if (isTauri && !tauriPort) return null;
 
   const rawOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  const isPublicOrigin = /^https?:\/\/(?!localhost\b|127\.0\.0\.1\b|tauri\.localhost\b)/i.test(rawOrigin);
-  const originParam = isPublicOrigin ? `&origin=${encodeURIComponent(rawOrigin)}` : '';
+  const isAllowedOrigin =
+    /^https?:\/\/(?!127\.0\.0\.1\b|tauri\.localhost\b)/i.test(rawOrigin);
+  const originParam = isAllowedOrigin ? `&origin=${encodeURIComponent(rawOrigin)}` : '';
+  const encodedKey = encodeURIComponent(trailerKey);
   const src = isTauri
-    ? `http://127.0.0.1:${tauriPort}/trailer?v=${encodeURIComponent(trailerKey)}`
-    : `${EMBED_HOST}/embed/${encodeURIComponent(
-        trailerKey
-      )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=0&playsinline=1&enablejsapi=1${originParam}`;
+    ? `http://127.0.0.1:${tauriPort}/trailer?v=${encodedKey}`
+    : `${EMBED_HOST}/embed/${encodedKey}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&cc_load_policy=0&playsinline=1&loop=1&playlist=${encodedKey}&enablejsapi=1${originParam}`;
 
   return (
     <iframe
@@ -285,7 +285,7 @@ export default function CleanTrailer({ trailerKey, title, muted, onReadyChange }
               revealedRef.current = true;
               onReadyChangeRef.current?.(true);
             }
-          }, 2200);
+          }, 4200);
         }
       }}
     />
