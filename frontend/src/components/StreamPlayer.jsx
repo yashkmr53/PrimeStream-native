@@ -1013,6 +1013,29 @@ export default function StreamPlayer({
       hlsRef.current = hls;
       hls.loadSource(playbackUrl);
       hls.attachMedia(video);
+      const syncHlsAudioTracks = () => {
+        const tracks = hls.audioTracks || [];
+        setHlsAudioTracks(tracks);
+        if (tracks.length > 1) {
+          const desiredLang = String(
+            detectStreamLanguage(activeStreamRef.current || {}) || ''
+          ).toLowerCase();
+          if (desiredLang && desiredLang !== 'original' && desiredLang !== 'multi') {
+            const curTrack = tracks[hls.audioTrack];
+            const curText = `${curTrack?.name || ''} ${curTrack?.lang || ''}`.toLowerCase();
+            if (!curText.includes(desiredLang)) {
+              const matchIdx = tracks.findIndex((t) =>
+                `${t?.name || ''} ${t?.lang || ''}`.toLowerCase().includes(desiredLang)
+              );
+              if (matchIdx !== -1 && matchIdx !== hls.audioTrack) {
+                hls.audioTrack = matchIdx;
+              }
+            }
+          }
+        }
+        setActiveHlsAudio(hls.audioTrack >= 0 ? hls.audioTrack : 0);
+      };
+
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
         const levels = data.levels || [];
         setHlsLevels(levels);
@@ -1032,8 +1055,7 @@ export default function StreamPlayer({
           hls.currentLevel = -1;
           setActiveHlsLevel(-1);
         }
-        setHlsAudioTracks(hls.audioTracks || []);
-        setActiveHlsAudio(hls.audioTrack);
+        syncHlsAudioTracks();
         video.playbackRate = speed;
         video.play().catch(() => {});
       });
@@ -1054,8 +1076,12 @@ export default function StreamPlayer({
         }
       });
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
-        setHlsAudioTracks(hls.audioTracks || []);
-        setActiveHlsAudio(hls.audioTrack);
+        syncHlsAudioTracks();
+      });
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_, data) => {
+        if (typeof data?.id === 'number') {
+          setActiveHlsAudio(data.id);
+        }
       });
       let hlsRetries = 0;
       let mediaRetries = 0;
