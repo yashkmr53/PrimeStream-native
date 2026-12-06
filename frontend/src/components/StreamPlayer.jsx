@@ -2380,7 +2380,8 @@ export default function StreamPlayer({
                 markUnavailableAndAdvance(activeIndex, 'Duration mismatch');
                 return true;
               }
-              if (mediaType === 'movie' && runtime >= 45 && dur > 60 && hasAlternatives) {
+              const minRuntimeForGuard = mediaType === 'tv' ? 20 : 45;
+              if (runtime >= minRuntimeForGuard && dur > 60 && hasAlternatives) {
                 const expectedSec = runtime * 60;
                 if (Math.abs(dur - expectedSec) / expectedSec > 0.35) {
                   setVideoReady(false);
@@ -2419,7 +2420,8 @@ export default function StreamPlayer({
             setDuration(dur);
             const remainingSources = streams.filter((_, i) => !unavailableRef.current[i]).length;
             const hasAlternatives = remainingSources > 1 || hasMoreSources || loadingStreams;
-            if (mediaType === 'movie' && runtime >= 45 && dur > 60 && hasAlternatives) {
+            const minRuntimeForGuard = mediaType === 'tv' ? 20 : 45;
+            if (runtime >= minRuntimeForGuard && dur > 60 && hasAlternatives) {
               const expectedSec = runtime * 60;
               if (Math.abs(dur - expectedSec) / expectedSec > 0.35) {
                 setVideoReady(false);

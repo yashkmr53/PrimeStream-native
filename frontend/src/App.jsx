@@ -135,6 +135,16 @@ const STREAM_NOISE_TOKENS = new Set([
 
 const TITLE_STOP_WORDS = new Set(['the', 'a', 'an', 'of', 'and', 'in', 'on', 'to', 'for']);
 
+const ROMAN_SEQUEL_MAP = {
+  ii: '2',
+  iii: '3',
+  iv: '4',
+  vi: '6',
+  vii: '7',
+  viii: '8',
+  ix: '9',
+};
+
 function tokenizeTitle(str) {
   return String(str || '')
     .toLowerCase()
@@ -142,7 +152,8 @@ function tokenizeTitle(str) {
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
     .split(/\s+/)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((t) => ROMAN_SEQUEL_MAP[t] || t);
 }
 
 function extractReadableUrlLabel(rawUrl) {
@@ -152,13 +163,17 @@ function extractReadableUrlLabel(rawUrl) {
     const cleaned = segments
       .map((seg) => decodeURIComponent(seg).replace(/\.[a-z0-9]{2,4}$/i, ''))
       .join(' ');
-    // Only keep multi-letter human words (ignore CDN hashes/hex IDs like "a8f9c2d1" or "master")
-    const words = tokenizeTitle(cleaned).filter(
+    const tokens = tokenizeTitle(cleaned);
+    const words = tokens.filter(
       (w) =>
         /^[a-z]{3,}$/.test(w) &&
         !['master', 'index', 'playlist', 'video', 'stream', 'chunk', 'media', 'hls', 'vod', 'cdn'].includes(w)
     );
-    return words.length >= 2 ? words.join(' ') : '';
+    if (words.length < 2) return '';
+    // Keep sequel numbers alongside readable title words
+    return tokens
+      .filter((w) => words.includes(w) || /^([2-9]|1[0-9]|19\d{2}|20\d{2})$/.test(w))
+      .join(' ');
   } catch {
     return '';
   }
@@ -180,6 +195,25 @@ function scoreStreamTitleMatch(stream, target) {
     .join(' ');
   if (!rawLabel.trim()) return 0;
 
+  // TV Season / Episode verification when episode markers appear in stream metadata
+  let tvEpisodeBonus = 0;
+  if (target?.mediaType === 'tv' && target?.season && target?.episode) {
+    const targetS = Number(target.season);
+    const targetE = Number(target.episode);
+    const seMatch =
+      rawLabel.match(/\bs(\d{1,2})[\s._-]*e(\d{1,3})\b/i) ||
+      rawLabel.match(/\b(\d{1,2})x(\d{1,3})\b/i) ||
+      rawLabel.match(/\bseason[\s._-]*(\d{1,2})[\s._-]*episode[\s._-]*(\d{1,3})\b/i);
+    if (seMatch) {
+      const streamS = Number(seMatch[1]);
+      const streamE = Number(seMatch[2]);
+      if (streamS !== targetS || streamE !== targetE) {
+        return -25000;
+      }
+      tvEpisodeBonus = 2000;
+    }
+  }
+
   const targetYear = Number(String(target?.year || '').slice(0, 4)) || 0;
   const yearMatches = rawLabel.match(/\b(19\d{2}|20\d{2})\b/g) || [];
   const streamYears = yearMatches.map(Number);
@@ -198,18 +232,29 @@ function scoreStreamTitleMatch(stream, target) {
       !STREAM_NOISE_TOKENS.has(t) &&
       !providerTokens.has(t) &&
       !/^(19\d{2}|20\d{2})$/.test(t) &&
-      !/^\d+(mb|gb|kbps|mbps|bit)$/.test(t)
+      !/^\d+(mb|gb|kbps|mbps|bit)$/.test(t) &&
+      !/^s\d{1,2}e\d{1,3}$/i.test(t)
   );
 
-  // Generic labels like "1080p Auto" or "Server 1" carry no title; treat as neutral.
-  const meaningfulStreamTokens = rawTokens.filter(
-    (t) => !TITLE_STOP_WORDS.has(t) && !/^\d+$/.test(t)
-  );
-  if (!meaningfulStreamTokens.length) return 0;
+  // Generic labels like "1080p Auto" or "Server 1" carry no alphabetical title words; treat as neutral.
+  const alphaStreamWords = rawTokens.filter((t) => !TITLE_STOP_WORDS.has(t) && /[a-z]/.test(t));
+  if (!alphaStreamWords.length) return tvEpisodeBonus;
 
+  const meaningfulStreamTokens = rawTokens.filter((t) => !TITLE_STOP_WORDS.has(t));
   const targetAllTokens = tokenizeTitle(targetTitle).filter((t) => !TITLE_STOP_WORDS.has(t));
   const targetTokens = targetAllTokens.length ? targetAllTokens : tokenizeTitle(targetTitle);
-  if (!targetTokens.length) return 0;
+  if (!targetTokens.length) return tvEpisodeBonus;
+
+  // Guard sequel numbers (e.g. "2" / "II" in "Bad Boys 2" vs "Bad Boys" or "Bad Boys 3")
+  const isSequelNum = (t) => /^([2-9]|1[0-9])$/.test(t);
+  const targetSequelNums = targetTokens.filter(isSequelNum);
+  const streamSequelNums = meaningfulStreamTokens.filter(isSequelNum);
+  if (targetSequelNums.length && !targetSequelNums.every((n) => streamSequelNums.includes(n))) {
+    return -25000;
+  }
+  if (!targetSequelNums.length && streamSequelNums.length) {
+    return -25000;
+  }
 
   const targetSet = new Set(targetTokens);
   const streamSet = new Set(meaningfulStreamTokens);
@@ -225,9 +270,9 @@ function scoreStreamTitleMatch(stream, target) {
     return -25000;
   }
   if (targetCoverage >= 0.99 && streamCoverage >= 0.5) {
-    return 5000;
+    return 5000 + tvEpisodeBonus;
   }
-  return 1500;
+  return 1500 + tvEpisodeBonus;
 }
 
 function scoreStreamForBrowser(stream, target = null) {
@@ -612,11 +657,12 @@ export default function App() {
             }))
           )
           .sort((a, b) => scoreStreamForBrowser(b, target) - scoreStreamForBrowser(a, target));
-        if (cachedIncoming.length) {
+        const goodCachedCount = cachedIncoming.filter((s) => scoreStreamTitleMatch(s, target) >= 0).length;
+        if (cachedIncoming.length && goodCachedCount > 0) {
           setStreams(cachedIncoming);
           setActiveStreamIndex(0);
           setLoadingStreams(false);
-          if (cachedIncoming.length >= 3) {
+          if (goodCachedCount >= 3) {
             return;
           }
           // Keep scanning remaining priority providers in background so user has multiple sources
@@ -1247,6 +1293,7 @@ export default function App() {
                 ...playerTarget,
                 season: seasonNum,
                 episode: nextEp.episodeNumber,
+                runtime: nextEp.runtime || playerTarget.runtime || 0,
                 initialTime: undefined,
                 subtitle: `Season ${seasonNum} • Episode ${nextEp.episodeNumber}: ${nextEp.name}`,
               });
