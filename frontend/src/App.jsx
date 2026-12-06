@@ -121,13 +121,101 @@ function getClientConnectionProfile() {
   return { tier: 'fast', downlinkMbps: downlink || 10 };
 }
 
-function scoreStreamForBrowser(stream) {
+const STREAM_NOISE_TOKENS = new Set([
+  '1080p', '720p', '480p', '360p', '2160p', '4k', 'uhd', 'fhd', 'hd', 'sd',
+  'hdr', 'hdr10', 'dv', 'dolby', 'atmos', 'vision', 'web', 'webrip', 'webdl',
+  'bluray', 'bdrip', 'brrip', 'hdrip', 'dvdrip', 'cam', 'hdcam', 'ts', 'hdts',
+  'x264', 'x265', 'h264', 'h265', 'hevc', 'av1', 'aac', 'ac3', 'eac3', 'dts',
+  'mp4', 'mkv', 'm3u8', 'hls', 'sub', 'subs', 'subbed', 'dub', 'dubbed',
+  'multi', 'dual', 'audio', 'english', 'eng', 'hindi', 'hin', 'spanish', 'spa',
+  'latino', 'french', 'fre', 'german', 'ger', 'server', 'auto', 'stream',
+  'direct', 'cdn', 'vip', 'fast', 'proxy', 'embed', 'source', 'backup', 'main',
+  'original', 'extended', 'uncut', 'unrated', 'repack', 'proper', 'nf', 'amzn',
+]);
+
+const TITLE_STOP_WORDS = new Set(['the', 'a', 'an', 'of', 'and', 'in', 'on', 'to', 'for']);
+
+function tokenizeTitle(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function scoreStreamTitleMatch(stream, target) {
+  const targetTitle = String(target?.title || '').trim();
+  if (!targetTitle) return 0;
+
+  const rawLabel = [
+    stream?.title,
+    stream?.name,
+    stream?.behaviorHints?.filename,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (!rawLabel.trim()) return 0;
+
+  const targetYear = Number(String(target?.year || '').slice(0, 4)) || 0;
+  const yearMatches = rawLabel.match(/\b(19\d{2}|20\d{2})\b/g) || [];
+  const streamYears = yearMatches.map(Number);
+
+  if (targetYear && streamYears.length && !streamYears.some((y) => Math.abs(y - targetYear) <= 1)) {
+    return -25000;
+  }
+
+  const providerTokens = new Set([
+    ...tokenizeTitle(stream?.providerName),
+    ...tokenizeTitle(stream?.providerId),
+  ]);
+
+  const rawTokens = tokenizeTitle(rawLabel).filter(
+    (t) =>
+      !STREAM_NOISE_TOKENS.has(t) &&
+      !providerTokens.has(t) &&
+      !/^(19\d{2}|20\d{2})$/.test(t) &&
+      !/^\d+(mb|gb|kbps|mbps|bit)$/.test(t)
+  );
+
+  // Generic labels like "1080p Auto" or "Server 1" carry no title; treat as neutral.
+  const meaningfulStreamTokens = rawTokens.filter(
+    (t) => !TITLE_STOP_WORDS.has(t) && !/^\d+$/.test(t)
+  );
+  if (!meaningfulStreamTokens.length) return 0;
+
+  const targetAllTokens = tokenizeTitle(targetTitle).filter((t) => !TITLE_STOP_WORDS.has(t));
+  const targetTokens = targetAllTokens.length ? targetAllTokens : tokenizeTitle(targetTitle);
+  if (!targetTokens.length) return 0;
+
+  const targetSet = new Set(targetTokens);
+  const streamSet = new Set(meaningfulStreamTokens);
+  let matched = 0;
+  for (const t of targetSet) {
+    if (streamSet.has(t)) matched += 1;
+  }
+
+  const targetCoverage = matched / targetSet.size;
+  const streamCoverage = matched / streamSet.size;
+
+  if (matched === 0 || targetCoverage < 0.5) {
+    return -25000;
+  }
+  if (targetCoverage >= 0.99 && streamCoverage >= 0.5) {
+    return 5000;
+  }
+  return 1500;
+}
+
+function scoreStreamForBrowser(stream, target = null) {
   const url = (stream.url || '').toLowerCase();
   const quality = String(stream.quality || '').toLowerCase();
   const isHls = /\.m3u8(\?|$)/.test(url);
   const { tier } = getClientConnectionProfile();
 
   let score = typeof stream.rankScore === 'number' ? stream.rankScore : 0;
+  score += scoreStreamTitleMatch(stream, target);
   if (typeof stream.rankScore !== 'number') {
     if (stream.probeOk === true) {
       score += 20000 + Math.max(0, 6000 - Math.min(6000, Number(stream.latencyMs) || 3000));
@@ -299,7 +387,7 @@ export default function App() {
             providerName: providerNames.get(res.providerId) || res.providerId,
           }));
           if (!quickStreams.length) return;
-          quickStreams.sort((a, b) => scoreStreamForBrowser(b) - scoreStreamForBrowser(a));
+          quickStreams.sort((a, b) => scoreStreamForBrowser(b, target) - scoreStreamForBrowser(a, target));
           if (!replaceExisting) {
             setStreams((prev) => {
               const seen = new Set(prev.map((s) => s.url));
@@ -308,7 +396,7 @@ export default function App() {
             });
             return;
           }
-          if (streamedEarly) return;
+          if (streamedEarly || scoreStreamTitleMatch(quickStreams[0], target) < 0) return;
           streamedEarly = true;
           setStreams(quickStreams);
           setActiveStreamIndex(0);
@@ -332,7 +420,7 @@ export default function App() {
         providerName: providerNames.get(s.providerId) || s.providerId,
       }));
 
-      incoming.sort((a, b) => scoreStreamForBrowser(b) - scoreStreamForBrowser(a));
+      incoming.sort((a, b) => scoreStreamForBrowser(b, target) - scoreStreamForBrowser(a, target));
 
       if (incoming.length) {
         if ((replaceExisting && streamedEarly) || !replaceExisting) {
@@ -496,7 +584,7 @@ export default function App() {
               providerName: providerNames.get(res.providerId) || res.providerId,
             }))
           )
-          .sort((a, b) => scoreStreamForBrowser(b) - scoreStreamForBrowser(a));
+          .sort((a, b) => scoreStreamForBrowser(b, target) - scoreStreamForBrowser(a, target));
         if (cachedIncoming.length) {
           setStreams(cachedIncoming);
           setActiveStreamIndex(0);
