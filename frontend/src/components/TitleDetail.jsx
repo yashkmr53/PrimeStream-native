@@ -17,6 +17,7 @@ import {
   VolumeOnIcon,
 } from './Icons';
 import { getResumeTimeForItem, isInWatchLater } from '../storage';
+import { getDisabledProvidersSync } from '../native/storage';
 
 const PREFETCH_PRIORITY = [
   'tyvrel',
@@ -81,11 +82,12 @@ export default function TitleDetail({
   useEffect(() => {
     if (trailerSuspended || !providers?.length) return undefined;
     const priorityIdx = new Map(PREFETCH_PRIORITY.map((id, i) => [id, i]));
+    const disabledSet = new Set(getDisabledProvidersSync());
     const targetProviders =
       selectedProvider && selectedProvider !== 'auto'
         ? [selectedProvider]
         : providers
-            .filter((p) => !p.supportedTypes?.length || p.supportedTypes.includes(item.mediaType))
+            .filter((p) => !disabledSet.has(p.id) && (!p.supportedTypes?.length || p.supportedTypes.includes(item.mediaType)))
             .filter((p) => p.id !== 'brellor')
             .sort((a, b) => {
               const ia = priorityIdx.has(a.id) ? priorityIdx.get(a.id) : 999;

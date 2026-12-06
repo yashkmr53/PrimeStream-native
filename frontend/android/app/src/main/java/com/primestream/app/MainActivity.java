@@ -30,6 +30,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(ImmersiveModePlugin.class);
+        registerPlugin(LocalStreamProxyPlugin.class);
         EdgeToEdge.enable(
             this,
             SystemBarStyle.dark(Color.TRANSPARENT),

@@ -3202,3 +3202,80 @@ select:focus-visible {
 .pv-player-overlay.hide-cursor * {
   cursor: none !important;
 }
+
+.pv-provider-manager {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pv-provider-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 12, 20, 0.85);
+  color: #fff;
+  font-size: 0.84rem;
+}
+
+.pv-provider-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.pv-provider-item {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.pv-provider-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pv-provider-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.pv-provider-toggle small {
+  color: rgba(243, 246, 252, 0.6);
+}
+
+.pv-provider-cfg-btn {
+  padding: 5px 10px;
+  font-size: 0.76rem;
+}
+
+.pv-provider-cfg-box {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pv-provider-cfg-box textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 12, 20, 0.9);
+  color: #fff;
+  font-family: monospace;
+  font-size: 0.78rem;
+}

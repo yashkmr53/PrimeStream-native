@@ -2,6 +2,7 @@ import { getPlatform } from './platform';
 
 const SETTINGS_KEY = 'primestream_settings_v1';
 const PROVIDER_SETTINGS_KEY = 'primestream_provider_settings_v1';
+const DISABLED_PROVIDERS_KEY = 'primestream_disabled_providers_v1';
 const IDB_NAME = 'primestream_native_db';
 const IDB_VERSION = 1;
 const IDB_STORE = 'kv';
@@ -104,6 +105,38 @@ export async function saveProviderSettings(settingsByProvider) {
   const safe = settingsByProvider && typeof settingsByProvider === 'object' ? settingsByProvider : {};
   await setPref(PROVIDER_SETTINGS_KEY, safe);
   return safe;
+}
+
+export function getDisabledProvidersSync() {
+  const saved = readJsonLocal(DISABLED_PROVIDERS_KEY, []);
+  return Array.isArray(saved) ? saved : [];
+}
+
+export async function saveDisabledProviders(ids) {
+  const clean = Array.isArray(ids) ? Array.from(new Set(ids.map(String))) : [];
+  await setPref(DISABLED_PROVIDERS_KEY, clean);
+  return clean;
+}
+
+export async function clearAppCaches() {
+  try {
+    localStorage.removeItem('primestream:home-feed:v1');
+    localStorage.removeItem('primestream_provider_perf_v1');
+    localStorage.removeItem('primestream:providers:v1');
+  } catch {
+    // Ignore
+  }
+  try {
+    const db = await openIdb();
+    await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Ignore
+  }
 }
 
 function openIdb() {

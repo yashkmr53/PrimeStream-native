@@ -11,6 +11,7 @@ export async function hydrateNativeStorage() {
     hydrateNativeKeyToLocal(WATCHLIST_KEY),
     hydrateNativeKeyToLocal('primestream_settings_v1'),
     hydrateNativeKeyToLocal('primestream_provider_settings_v1'),
+    hydrateNativeKeyToLocal('primestream_disabled_providers_v1'),
   ]);
 }
 

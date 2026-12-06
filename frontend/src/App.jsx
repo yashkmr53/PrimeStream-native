@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  fetchHealth,
   fetchHomeFeed,
   fetchProviders,
   fetchTmdbDetails,
@@ -21,6 +20,7 @@ import MobileBottomNav from './components/MobileBottomNav';
 import UpdateBanner from './components/UpdateBanner';
 import SettingsModal from './components/SettingsModal';
 import { getPlatform } from './native/platform';
+import { getDisabledProvidersSync } from './native/storage';
 import { checkForAppUpdate, notifyNativeAppReady } from './updater';
 import {
   getResumeTimeForItem,
@@ -47,6 +47,16 @@ const PRIORITY_PROVIDERS = [
   'jyniq',
   'evyrith',
   'haylox',
+  'vidrock',
+  'hdhub4u',
+  'moviebox',
+  'moviesdrive',
+  'movies4u',
+  '4khdhub',
+  'kisskh',
+  'dramafull',
+  'tamilmv',
+  'tamilblasters',
   'brellor',
 ];
 
@@ -202,7 +212,6 @@ export default function App() {
 
   const [selectedTitle, setSelectedTitle] = useState(null);
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
-  const [serverWaking, setServerWaking] = useState(false);
   const [updateInfo, setUpdateInfo] = useState(null);
   const [updateStatusMsg, setUpdateStatusMsg] = useState('');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
@@ -245,8 +254,9 @@ export default function App() {
     const sel = selectedProviderRef.current;
     if (sel !== 'auto') return [sel];
     const list = providersRef.current;
+    const disabled = new Set(getDisabledProvidersSync());
     const eligible = list
-      .filter((p) => !p.supportedTypes?.length || p.supportedTypes.includes(mediaType))
+      .filter((p) => !disabled.has(p.id) && (!p.supportedTypes?.length || p.supportedTypes.includes(mediaType)))
       .map((p) => p.id);
 
     const perf = readProviderPerf();
@@ -585,9 +595,6 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    let wakeRetryTimer = null;
-    let slowNoticeTimer = null;
-    let bootSettled = false;
 
     const loadInitialData = () => {
       const providersDone = fetchProviders()
@@ -618,46 +625,6 @@ export default function App() {
       return Promise.allSettled([providersDone, homeDone]);
     };
 
-    const runHealthWakeLoop = async () => {
-      slowNoticeTimer = setTimeout(() => {
-        if (active && !bootSettled) setServerWaking(true);
-      }, 2500);
-
-      const delaysMs = [2000, 3000, 4500, 6500, 8000, 10000, 12000, 14000];
-      let attempt = 0;
-      let hadRetry = false;
-
-      while (active) {
-        try {
-          await fetchHealth();
-          bootSettled = true;
-          if (slowNoticeTimer) clearTimeout(slowNoticeTimer);
-          if (active) setServerWaking(false);
-          if (hadRetry && active) {
-            setHomeLoading(true);
-            hydrateNativeStorage().then(() => {
-      if (!active) return;
-      setRecentWatched(loadRecentWatched());
-      setWatchlist(loadWatchLater());
-    });
-    loadInitialData();
-          }
-          break;
-        } catch {
-          if (attempt >= delaysMs.length) {
-            if (active) setServerWaking(false);
-            break;
-          }
-          hadRetry = true;
-          if (active) setServerWaking(true);
-          const waitMs = delaysMs[attempt++];
-          await new Promise((resolve) => {
-            wakeRetryTimer = setTimeout(resolve, waitMs);
-          });
-        }
-      }
-    };
-
     Promise.race([
       hydrateNativeStorage(),
       new Promise((resolve) => setTimeout(resolve, 1000)),
@@ -666,7 +633,6 @@ export default function App() {
       setRecentWatched(loadRecentWatched());
       setWatchlist(loadWatchLater());
       loadInitialData();
-      runHealthWakeLoop();
     });
 
     const bootSafetyTimer = setTimeout(() => {
@@ -748,8 +714,6 @@ export default function App() {
     return () => {
       active = false;
       clearTimeout(bootSafetyTimer);
-      if (slowNoticeTimer) clearTimeout(slowNoticeTimer);
-      if (wakeRetryTimer) clearTimeout(wakeRetryTimer);
       if (capBackHandle && typeof capBackHandle.then === 'function') {
         capBackHandle.then((h) => h?.remove?.()).catch(() => {});
       }
@@ -1050,13 +1014,6 @@ export default function App() {
         />
       )}
 
-      {serverWaking && (
-        <div className="pv-coldstart-pill mac-glass" role="status" aria-live="polite">
-          <span className="pv-coldstart-dot" aria-hidden="true" />
-          <span>Waking up servers...</span>
-        </div>
-      )}
-
       {!hasSearched && !selectedTitle && (
         <main className="atv-home">
           {homeLoading ? (
@@ -1198,6 +1155,7 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        providers={providers}
         onSettingsSaved={() => {
           setHomeError('');
           setHomeLoading(true);

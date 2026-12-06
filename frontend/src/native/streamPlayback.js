@@ -1,8 +1,39 @@
 import { nativeFetch } from './httpClient';
-import { getPlatform } from './platform';
+import { getPlatform, isAndroid } from './platform';
 
 let cachedTauriPort = null;
 let portPromise = null;
+let cachedAndroidProxyPort = null;
+let androidPortPromise = null;
+
+export async function getAndroidProxyPort() {
+  if (getPlatform() !== 'capacitor' || !isAndroid()) return null;
+  if (cachedAndroidProxyPort) return cachedAndroidProxyPort;
+  if (!androidPortPromise) {
+    androidPortPromise = import('@capacitor/core')
+      .then(({ registerPlugin }) => {
+        const LocalStreamProxy = registerPlugin('LocalStreamProxy');
+        return LocalStreamProxy.getProxyPort();
+      })
+      .then((res) => {
+        cachedAndroidProxyPort = Number(res?.port) || null;
+        return cachedAndroidProxyPort;
+      })
+      .catch(() => null);
+  }
+  return androidPortPromise;
+}
+
+export async function resolveAndroidProxyUrl(stream) {
+  if (!stream?.url) return '';
+  const port = await getAndroidProxyPort();
+  if (!port) return '';
+  const params = new URLSearchParams({ url: stream.url });
+  if (hasCustomPlaybackHeaders(stream)) {
+    params.set('headers', JSON.stringify(stream.headers));
+  }
+  return `http://127.0.0.1:${port}/proxy?${params.toString()}`;
+}
 
 export async function getTauriProxyPort() {
   if (getPlatform() !== 'tauri') return null;

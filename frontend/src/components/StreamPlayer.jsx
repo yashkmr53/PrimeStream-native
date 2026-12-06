@@ -6,6 +6,7 @@ import {
   createCapacitorHlsLoader,
   hasCustomPlaybackHeaders,
   launchCapacitorNativePlayer,
+  resolveAndroidProxyUrl,
   resolveDesktopPlaybackUrl,
 } from '../native/streamPlayback';
 import { setDesktopWindowFullscreen, setPlayerImmersive } from '../nativeImmersive';
@@ -599,13 +600,6 @@ export default function StreamPlayer({
     return resolutionMode;
   }, [resolutionMode, liveAutoQuality]);
 
-  const availableLanguages = useMemo(() => {
-    const unique = new Set(
-      enrichedStreams.filter((s) => !unavailableMap[s.idx]).map((s) => s.languageLabel)
-    );
-    return Array.from(unique);
-  }, [enrichedStreams, unavailableMap]);
-
   const nextEpisodes = useMemo(() => {
     if (mediaType !== 'tv' || !episodes.length) return [];
     const curEp = Number(episode) || 1;
@@ -864,30 +858,40 @@ export default function StreamPlayer({
       };
     }
 
-    const isHlsStream = /\.m3u8(\?|$)/i.test(activeStreamUrl);
+    const isHlsStream =
+      /\.m3u8(\?|$)/i.test(activeStreamUrl) ||
+      /^(hls|m3u8)$/i.test(String(stream.type || stream.format || ''));
     if (platform === 'capacitor' && !isHlsStream && hasCustomPlaybackHeaders(stream)) {
-      setNativePlayerActive(true);
-      setPlaybackUrl('');
-      launchCapacitorNativePlayer(stream, {
-        title: titleRef.current || '',
-        subtitle: subtitleRef.current || '',
-        startAtSec: initialTimeRef.current || 0,
-        onTimeUpdate: (sec) => {
-          if (onProgressRef.current && Number.isFinite(sec)) {
-            onProgressRef.current({ currentTime: sec, duration: 0 });
-          }
-        },
-        onExit: () => {
+      resolveAndroidProxyUrl(stream).then((proxyUrl) => {
+        if (cancelled) return;
+        if (proxyUrl) {
+          setNativePlayerActive(false);
+          setPlaybackUrl(proxyUrl);
+          return;
+        }
+        setNativePlayerActive(true);
+        setPlaybackUrl('');
+        launchCapacitorNativePlayer(stream, {
+          title: titleRef.current || '',
+          subtitle: subtitleRef.current || '',
+          startAtSec: initialTimeRef.current || 0,
+          onTimeUpdate: (sec) => {
+            if (onProgressRef.current && Number.isFinite(sec)) {
+              onProgressRef.current({ currentTime: sec, duration: 0 });
+            }
+          },
+          onExit: () => {
+            if (!cancelled) {
+              setNativePlayerActive(false);
+              onCloseRef.current?.();
+            }
+          },
+        }).catch(() => {
           if (!cancelled) {
             setNativePlayerActive(false);
-            onCloseRef.current?.();
+            setPlaybackUrl(activeStreamUrl);
           }
-        },
-      }).catch(() => {
-        if (!cancelled) {
-          setNativePlayerActive(false);
-          setPlaybackUrl(activeStreamUrl);
-        }
+        });
       });
       return () => {
         cancelled = true;
@@ -1443,18 +1447,6 @@ export default function StreamPlayer({
       return;
     }
     handleSelectQualityLabel(label);
-  }
-
-  function handleSelectLanguageLabel(langLabel) {
-    const currentQual = enrichedStreams[activeIndex]?.qualityLabel;
-    const match =
-      enrichedStreams.find(
-        (s) => !unavailableMap[s.idx] && s.languageLabel === langLabel && s.qualityLabel === currentQual
-      ) || enrichedStreams.find((s) => !unavailableMap[s.idx] && s.languageLabel === langLabel);
-    if (match) {
-      onSelectIndex(match.idx);
-    }
-    setOpenMenu(null);
   }
 
   function getRatioFromPointer(clientX, clientY, el) {

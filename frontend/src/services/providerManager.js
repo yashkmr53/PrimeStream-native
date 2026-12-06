@@ -25,6 +25,10 @@ export const DEFAULT_NUVIO_PLUGINS_REPOS = [
 let memoryBundle = null;
 let inflightSync = null;
 
+export function clearProviderMemoryCache() {
+  memoryBundle = null;
+}
+
 export function resolveProviderBaseUrl(singleUrl = '') {
   const raw = String(singleUrl || '').trim();
   if (!raw) return '';
