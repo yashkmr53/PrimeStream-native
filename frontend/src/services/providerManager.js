@@ -87,7 +87,17 @@ export function resolveProviderRepoList(overrideUrl = '') {
   return resolved;
 }
 
-function normalizeProviderEntry(item, codeExists = true, repoBase = '') {
+function isDirectIdProviderCode(code = '') {
+  if (!code || typeof code !== 'string') return false;
+  const usesTitleSearch =
+    /search\?|\/search\/|searchMovie|searchMedia|encodeURIComponent\([^)]*(?:title|query|name)\b/i.test(
+      code
+    );
+  const usesDirectId = /\btmdbId\b|\bimdbId\b/i.test(code);
+  return usesDirectId && !usesTitleSearch;
+}
+
+function normalizeProviderEntry(item, codeExists = true, repoBase = '', code = '') {
   return {
     id: item.id,
     name: item.name || item.id,
@@ -99,6 +109,7 @@ function normalizeProviderEntry(item, codeExists = true, repoBase = '') {
     enabled: item.enabled !== false,
     hasSettings: Boolean(item.hasSettings),
     fileExists: codeExists,
+    directIdMatch: isDirectIdProviderCode(code),
     filename: item.filename || '',
     repoBase,
   };
@@ -252,7 +263,15 @@ export async function syncProviders({ force = false, repoUrlOverride = '' } = {}
               scriptsById[item.id] = code;
             }
             if (!providerMap.has(item.id) || code) {
-              providerMap.set(item.id, normalizeProviderEntry(item, Boolean(scriptsById[item.id]), baseUrl));
+              providerMap.set(
+                item.id,
+                normalizeProviderEntry(
+                  item,
+                  Boolean(scriptsById[item.id]),
+                  baseUrl,
+                  scriptsById[item.id] || ''
+                )
+              );
             }
           }
         };

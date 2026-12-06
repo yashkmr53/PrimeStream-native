@@ -145,14 +145,36 @@ function tokenizeTitle(str) {
     .filter(Boolean);
 }
 
+function extractReadableUrlLabel(rawUrl) {
+  try {
+    const pathname = new URL(String(rawUrl || '')).pathname || '';
+    const segments = pathname.split('/').filter(Boolean).slice(-2);
+    const cleaned = segments
+      .map((seg) => decodeURIComponent(seg).replace(/\.[a-z0-9]{2,4}$/i, ''))
+      .join(' ');
+    // Only keep multi-letter human words (ignore CDN hashes/hex IDs like "a8f9c2d1" or "master")
+    const words = tokenizeTitle(cleaned).filter(
+      (w) =>
+        /^[a-z]{3,}$/.test(w) &&
+        !['master', 'index', 'playlist', 'video', 'stream', 'chunk', 'media', 'hls', 'vod', 'cdn'].includes(w)
+    );
+    return words.length >= 2 ? words.join(' ') : '';
+  } catch {
+    return '';
+  }
+}
+
 function scoreStreamTitleMatch(stream, target) {
   const targetTitle = String(target?.title || '').trim();
   if (!targetTitle) return 0;
 
+  const urlSlugLabel = extractReadableUrlLabel(stream?.url);
   const rawLabel = [
     stream?.title,
     stream?.name,
+    stream?.description,
     stream?.behaviorHints?.filename,
+    urlSlugLabel,
   ]
     .filter(Boolean)
     .join(' ');
@@ -344,17 +366,21 @@ export default function App() {
     if (sel !== 'auto') return [sel];
     const list = providersRef.current;
     const disabled = new Set(getDisabledProvidersSync());
-    const eligible = list
-      .filter((p) => !disabled.has(p.id) && (!p.supportedTypes?.length || p.supportedTypes.includes(mediaType)))
-      .map((p) => p.id);
+    const eligibleProviders = list.filter(
+      (p) => !disabled.has(p.id) && (!p.supportedTypes?.length || p.supportedTypes.includes(mediaType))
+    );
+    const directMap = new Map(eligibleProviders.map((p) => [p.id, p.directIdMatch !== false]));
+    const eligible = eligibleProviders.map((p) => p.id);
 
     const perf = readProviderPerf();
     const priorityIdx = new Map(PRIORITY_PROVIDERS.map((id, i) => [id, i]));
     const ordered = [...eligible].sort((a, b) => {
       const pa = perf[a];
       const pb = perf[b];
-      const sa = pa && pa.hits > 0 ? pa.ewmaMs + pa.misses * 350 : 99999;
-      const sb = pb && pb.hits > 0 ? pb.ewmaMs + pb.misses * 350 : 99999;
+      const da = directMap.get(a) ? 0 : 2500;
+      const db = directMap.get(b) ? 0 : 2500;
+      const sa = (pa && pa.hits > 0 ? pa.ewmaMs + pa.misses * 350 : 99999) + da;
+      const sb = (pb && pb.hits > 0 ? pb.ewmaMs + pb.misses * 350 : 99999) + db;
       if (sa !== sb) return sa - sb;
       const ia = priorityIdx.has(a) ? priorityIdx.get(a) : 999;
       const ib = priorityIdx.has(b) ? priorityIdx.get(b) : 999;
@@ -396,7 +422,7 @@ export default function App() {
             });
             return;
           }
-          if (streamedEarly || scoreStreamTitleMatch(quickStreams[0], target) < 0) return;
+          if (streamedEarly || scoreStreamTitleMatch(quickStreams[0], target) <= 0) return;
           streamedEarly = true;
           setStreams(quickStreams);
           setActiveStreamIndex(0);

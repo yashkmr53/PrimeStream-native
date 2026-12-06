@@ -2379,6 +2379,21 @@ export default function StreamPlayer({
               markUnavailableAndAdvance(activeIndex, 'Duration mismatch');
               return;
             }
+            if (
+              mediaType === 'movie' &&
+              runtime >= 45 &&
+              Number.isFinite(dur) &&
+              dur > 60 &&
+              remainingSources > 1
+            ) {
+              const expectedSec = runtime * 60;
+              if (Math.abs(dur - expectedSec) / expectedSec > 0.35) {
+                setVideoReady(false);
+                setVideoBuffering(true);
+                markUnavailableAndAdvance(activeIndex, 'Runtime mismatch');
+                return;
+              }
+            }
             if (seamlessSeekRef.current > 1 && (!Number.isFinite(dur) || dur <= 0 || seamlessSeekRef.current < dur - 5)) {
               const targetSeek = seamlessSeekRef.current;
               seamlessSeekRef.current = 0;
