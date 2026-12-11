@@ -301,7 +301,8 @@ function scoreStreamForBrowser(stream, target = null) {
     else if (!isHls && (quality.includes('2160') || quality.includes('4k'))) score -= 500;
   } else if (tier === 'moderate') {
     if (isHls) score += 260;
-    if (quality.includes('1080') || quality.includes('720')) score += 140;
+    if (quality.includes('1080')) score += 170;
+    else if (quality.includes('720')) score += 140;
     else if (!isHls && (quality.includes('2160') || quality.includes('4k'))) score -= 160;
   } else {
     if (isHls) score += 120;

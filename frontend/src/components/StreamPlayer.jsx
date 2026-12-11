@@ -577,17 +577,41 @@ export default function StreamPlayer({
     return map;
   }, [hlsLevels]);
 
+  const streamQualityMap = useMemo(() => {
+    const map = new Map();
+    const cur = enrichedStreams[activeIndex];
+    enrichedStreams.forEach((s) => {
+      if (unavailableMap[s.idx]) return;
+      const label = s.qualityLabel;
+      if (!label || label === 'Auto') return;
+      const sameProvider = cur?.providerId && s.providerId === cur.providerId ? 2 : 0;
+      const sameLang = cur?.languageLabel && s.languageLabel === cur.languageLabel ? 1 : 0;
+      const isHls = /\.m3u8(\?|$)/i.test(s.url || '') ? 1 : 0;
+      const rank = sameProvider * 100 + sameLang * 10 + isHls;
+      const existing = map.get(label);
+      if (!existing || rank > existing.rank) {
+        map.set(label, { idx: s.idx, rank });
+      }
+    });
+    return map;
+  }, [enrichedStreams, activeIndex, unavailableMap]);
+
   const resolutionOptions = useMemo(() => {
-    if (hlsLevelMap.size > 0) {
-      const sorted = Array.from(hlsLevelMap.keys())
-        .filter((q) => q !== 'Auto')
-        .sort((a, b) => qualityRank(b) - qualityRank(a));
+    const labels = new Set();
+    for (const k of hlsLevelMap.keys()) {
+      if (k && k !== 'Auto') labels.add(k);
+    }
+    for (const k of streamQualityMap.keys()) {
+      if (k && k !== 'Auto') labels.add(k);
+    }
+    if (labels.size > 0) {
+      const sorted = Array.from(labels).sort((a, b) => qualityRank(b) - qualityRank(a));
       sorted.unshift('Auto');
       return sorted;
     }
     const q = enrichedStreams[activeIndex]?.qualityLabel;
-    return q && q !== 'Auto' ? [q] : ['Auto'];
-  }, [hlsLevelMap, enrichedStreams, activeIndex]);
+    return q && q !== 'Auto' ? ['Auto', q] : ['Auto'];
+  }, [hlsLevelMap, streamQualityMap, enrichedStreams, activeIndex]);
 
   const liveAutoQuality = useMemo(() => {
     if (hlsLevels.length > 1) {
@@ -902,12 +926,17 @@ export default function StreamPlayer({
     const isHlsStream =
       /\.m3u8(\?|$)/i.test(activeStreamUrl) ||
       /^(hls|m3u8)$/i.test(String(stream.type || stream.format || ''));
-    if (platform === 'capacitor' && !isHlsStream && hasCustomPlaybackHeaders(stream)) {
+    if (platform === 'capacitor' && (isHlsStream || hasCustomPlaybackHeaders(stream))) {
       resolveAndroidProxyUrl(stream).then((proxyUrl) => {
         if (cancelled) return;
         if (proxyUrl) {
           setNativePlayerActive(false);
           setPlaybackUrl(proxyUrl);
+          return;
+        }
+        if (isHlsStream) {
+          setNativePlayerActive(false);
+          setPlaybackUrl(activeStreamUrl);
           return;
         }
         setNativePlayerActive(true);
@@ -1059,9 +1088,13 @@ export default function StreamPlayer({
             fallbackDirectPlay();
             return;
           }
+          const usingAndroidProxy =
+            isCapacitor && String(playbackUrl).startsWith('http://127.0.0.1:');
           hls = new Hls({
-            enableWorker: !isCapacitor,
-            ...(isCapacitor ? { loader: createCapacitorHlsLoader(activeStream.headers || {}) } : {}),
+            enableWorker: !isCapacitor || usingAndroidProxy,
+            ...(isCapacitor && !usingAndroidProxy
+              ? { loader: createCapacitorHlsLoader(activeStream.headers || {}) }
+              : {}),
             startFragPrefetch: true,
             testBandwidth: false,
             lowLatencyMode: false,
@@ -1073,7 +1106,7 @@ export default function StreamPlayer({
             startLevel: 0,
             abrEwmaDefaultEstimate: estimateConnectionBps(),
             abrBandWidthFactor: 0.9,
-            abrBandWidthUpFactor: 0.75,
+            abrBandWidthUpFactor: 0.8,
           });
           hlsRef.current = hls;
           hls.loadSource(playbackUrl);
@@ -1118,11 +1151,13 @@ export default function StreamPlayer({
               }
             } else {
               if (levels.length > 1) {
-                const isWeakConn = estimateConnectionBps() < 2500000;
+                const estBps = estimateConnectionBps();
+                const isWeakConn = estBps < 2500000;
+                const targetMinHeight = estBps >= 4500000 ? 720 : 480;
                 let lowestIdx = 0;
                 let lowestScore = Infinity;
                 let fastStartIdx = -1;
-                let best480Score = Infinity;
+                let bestTargetScore = Infinity;
                 levels.forEach((lvl, idx) => {
                   const h = Number(lvl?.height) || 0;
                   const br = Number(lvl?.bitrate) || 0;
@@ -1131,8 +1166,8 @@ export default function StreamPlayer({
                     lowestScore = score;
                     lowestIdx = idx;
                   }
-                  if (h >= 480 && score < best480Score) {
-                    best480Score = score;
+                  if (h >= targetMinHeight && score < bestTargetScore) {
+                    bestTargetScore = score;
                     fastStartIdx = idx;
                   }
                 });
@@ -1510,6 +1545,18 @@ export default function StreamPlayer({
       setResolutionMode(label);
       if (hlsRef.current) hlsRef.current.currentLevel = hlsMatch.hlsIndex;
       setActiveHlsLevel(hlsMatch.hlsIndex);
+      setOpenMenu(null);
+      return;
+    }
+
+    const streamMatch = streamQualityMap.get(label);
+    if (streamMatch) {
+      setResolutionMode(label);
+      if (streamMatch.idx !== activeIndex) {
+        const pos = videoRef.current?.currentTime || 0;
+        if (pos > 5) seamlessSeekRef.current = pos;
+        onSelectIndex(streamMatch.idx);
+      }
     }
     setOpenMenu(null);
   }
@@ -1526,7 +1573,15 @@ export default function StreamPlayer({
   }
 
   useEffect(() => {
-    if (!thumbArmed || pipMode || !activeStream || !playbackUrl || !thumbVideoRef.current) {
+    if (
+      !thumbArmed ||
+      pipMode ||
+      viewportInfo.isMobile ||
+      getPlatform() === 'capacitor' ||
+      !activeStream ||
+      !playbackUrl ||
+      !thumbVideoRef.current
+    ) {
       return undefined;
     }
     const tv = thumbVideoRef.current;

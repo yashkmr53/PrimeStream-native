@@ -186,10 +186,16 @@ export async function getTmdbHomeFeed(apiKey = '') {
     .slice(0, 8);
 
   if (featured.length) {
-    const trailerKeys = await Promise.all(featured.map((it) => fetchTrailerKey(it, key)));
-    featured.forEach((item, idx) => {
-      item.trailerKey = trailerKeys[idx];
-    });
+    // Only await the first slide's trailer so the home feed renders immediately;
+    // fetch remaining featured trailers in the background.
+    featured[0].trailerKey = await fetchTrailerKey(featured[0], key);
+    if (featured.length > 1) {
+      Promise.all(
+        featured.slice(1).map(async (it) => {
+          it.trailerKey = await fetchTrailerKey(it, key);
+        })
+      ).catch(() => {});
+    }
   }
 
   const payload = {

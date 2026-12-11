@@ -6,6 +6,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -15,6 +16,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -136,80 +138,214 @@ public class LocalStreamProxyPlugin extends Plugin {
                 return;
             }
 
-            HttpURLConnection conn = (HttpURLConnection) new URL(targetUrl).openConnection();
-            conn.setRequestMethod("HEAD".equals(method) ? "HEAD" : "GET");
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(25000);
+            HttpURLConnection conn = null;
+            InputStream bodyStream = null;
+            try {
+                conn = (HttpURLConnection) new URL(targetUrl).openConnection();
+                conn.setRequestMethod("HEAD".equals(method) ? "HEAD" : "GET");
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(25000);
 
-            String rawHeaders = query.get("headers");
-            if (rawHeaders != null && !rawHeaders.isEmpty()) {
-                try {
-                    JSONObject obj = new JSONObject(rawHeaders);
-                    Iterator<String> keys = obj.keys();
-                    while (keys.hasNext()) {
-                        String k = keys.next();
-                        String lower = k.toLowerCase();
-                        if ("host".equals(lower) || "content-length".equals(lower) || "connection".equals(lower)) {
-                            continue;
+                String rawHeaders = query.get("headers");
+                if (rawHeaders != null && !rawHeaders.isEmpty()) {
+                    try {
+                        JSONObject obj = new JSONObject(rawHeaders);
+                        Iterator<String> keys = obj.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            String lower = k.toLowerCase();
+                            if ("host".equals(lower) || "content-length".equals(lower) || "connection".equals(lower)) {
+                                continue;
+                            }
+                            String v = obj.optString(k, "");
+                            if (!v.isEmpty()) {
+                                conn.setRequestProperty(k, v);
+                            }
                         }
-                        String v = obj.optString(k, "");
-                        if (!v.isEmpty()) {
-                            conn.setRequestProperty(k, v);
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                if (rangeHeader != null && !rangeHeader.isEmpty()) {
+                    conn.setRequestProperty("Range", rangeHeader);
+                }
+
+                int status = conn.getResponseCode();
+                String contentType = conn.getContentType();
+                if (contentType == null || contentType.isEmpty()) {
+                    contentType = "application/octet-stream";
+                }
+                URL finalUrl = conn.getURL();
+                String lowerCt = contentType.toLowerCase();
+                String lowerUrl = (finalUrl != null ? finalUrl.toString() : targetUrl).toLowerCase();
+                boolean isPlaylistCandidate =
+                    !"HEAD".equals(method) &&
+                    status >= 200 &&
+                    status < 300 &&
+                    (lowerCt.contains("mpegurl") ||
+                        lowerUrl.contains(".m3u8") ||
+                        targetUrl.toLowerCase().contains(".m3u8"));
+
+                if (isPlaylistCandidate) {
+                    bodyStream = conn.getInputStream();
+                    byte[] rawBytes = readBoundedBytes(bodyStream, 4 * 1024 * 1024);
+                    String text = new String(rawBytes, StandardCharsets.UTF_8);
+                    byte[] outBytes = text.contains("#EXTM3U")
+                        ? rewriteM3u8(text, finalUrl != null ? finalUrl : new URL(targetUrl), rawHeaders)
+                            .getBytes(StandardCharsets.UTF_8)
+                        : rawBytes;
+                    String outCt = text.contains("#EXTM3U")
+                        ? "application/vnd.apple.mpegurl; charset=utf-8"
+                        : contentType;
+
+                    StringBuilder respHead = new StringBuilder();
+                    respHead.append("HTTP/1.1 ").append(status).append(" OK\r\n");
+                    respHead.append("Content-Type: ").append(outCt).append("\r\n");
+                    respHead.append("Content-Length: ").append(outBytes.length).append("\r\n");
+                    respHead.append("Access-Control-Allow-Origin: *\r\n");
+                    respHead.append("Access-Control-Expose-Headers: *\r\n");
+                    respHead.append("Cache-Control: no-cache\r\n");
+                    respHead.append("Connection: close\r\n\r\n");
+                    out.write(respHead.toString().getBytes(StandardCharsets.US_ASCII));
+                    out.write(outBytes);
+                    out.flush();
+                    return;
+                }
+
+                StringBuilder respHead = new StringBuilder();
+                respHead.append("HTTP/1.1 ").append(status).append(" OK\r\n");
+                respHead.append("Content-Type: ").append(contentType).append("\r\n");
+                respHead.append("Access-Control-Allow-Origin: *\r\n");
+                respHead.append("Access-Control-Expose-Headers: *\r\n");
+                respHead.append("Connection: close\r\n");
+
+                boolean hasAcceptRanges = false;
+                for (String hName : new String[] { "Content-Length", "Content-Range", "Accept-Ranges" }) {
+                    String hVal = conn.getHeaderField(hName);
+                    if (hVal != null && !hVal.isEmpty()) {
+                        if ("Accept-Ranges".equalsIgnoreCase(hName)) {
+                            hasAcceptRanges = true;
+                        }
+                        respHead.append(hName).append(": ").append(hVal).append("\r\n");
+                    }
+                }
+                if (!hasAcceptRanges) {
+                    respHead.append("Accept-Ranges: bytes\r\n");
+                }
+                respHead.append("\r\n");
+                out.write(respHead.toString().getBytes(StandardCharsets.US_ASCII));
+
+                if (!"HEAD".equals(method)) {
+                    bodyStream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                    if (bodyStream != null) {
+                        byte[] buf = new byte[65536];
+                        int read;
+                        while ((read = bodyStream.read(buf)) != -1) {
+                            out.write(buf, 0, read);
                         }
                     }
-                } catch (Exception ignored) {
                 }
-            }
-
-            if (rangeHeader != null && !rangeHeader.isEmpty()) {
-                conn.setRequestProperty("Range", rangeHeader);
-            }
-
-            int status = conn.getResponseCode();
-            String contentType = conn.getContentType();
-            if (contentType == null || contentType.isEmpty()) {
-                contentType = "application/octet-stream";
-            }
-
-            StringBuilder respHead = new StringBuilder();
-            respHead.append("HTTP/1.1 ").append(status).append(" OK\r\n");
-            respHead.append("Content-Type: ").append(contentType).append("\r\n");
-            respHead.append("Access-Control-Allow-Origin: *\r\n");
-            respHead.append("Access-Control-Expose-Headers: *\r\n");
-            respHead.append("Connection: close\r\n");
-
-            boolean hasAcceptRanges = false;
-            for (String hName : new String[] { "Content-Length", "Content-Range", "Accept-Ranges" }) {
-                String hVal = conn.getHeaderField(hName);
-                if (hVal != null && !hVal.isEmpty()) {
-                    if ("Accept-Ranges".equalsIgnoreCase(hName)) {
-                        hasAcceptRanges = true;
-                    }
-                    respHead.append(hName).append(": ").append(hVal).append("\r\n");
-                }
-            }
-            if (!hasAcceptRanges) {
-                respHead.append("Accept-Ranges: bytes\r\n");
-            }
-            respHead.append("\r\n");
-            out.write(respHead.toString().getBytes(StandardCharsets.US_ASCII));
-
-            if (!"HEAD".equals(method)) {
-                InputStream bodyStream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                out.flush();
+            } finally {
                 if (bodyStream != null) {
-                    byte[] buf = new byte[65536];
-                    int read;
-                    while ((read = bodyStream.read(buf)) != -1) {
-                        out.write(buf, 0, read);
+                    try {
+                        bodyStream.close();
+                    } catch (Exception ignored) {
                     }
-                    bodyStream.close();
+                }
+                if (conn != null) {
+                    conn.disconnect();
                 }
             }
-            out.flush();
-            conn.disconnect();
         } catch (Exception ignored) {
         }
+    }
+
+    private byte[] readBoundedBytes(InputStream in, int maxBytes) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int total = 0;
+        int read;
+        while ((read = in.read(buf)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                baos.write(buf, 0, read - (total - maxBytes));
+                break;
+            }
+            baos.write(buf, 0, read);
+        }
+        return baos.toByteArray();
+    }
+
+    private String buildProxyUrl(String targetUrl, String rawHeaders) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("http://127.0.0.1:").append(proxyPort)
+                .append("/proxy?url=").append(URLEncoder.encode(targetUrl, "UTF-8"));
+            if (rawHeaders != null && !rawHeaders.isEmpty()) {
+                sb.append("&headers=").append(URLEncoder.encode(rawHeaders, "UTF-8"));
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return targetUrl;
+        }
+    }
+
+    private String rewriteUriAttributes(String line, URL baseUrl, String rawHeaders) {
+        StringBuilder out = new StringBuilder(line.length() + 64);
+        int pos = 0;
+        while (true) {
+            int idx = line.indexOf("URI=\"", pos);
+            if (idx < 0) {
+                out.append(line.substring(pos));
+                break;
+            }
+            out.append(line, pos, idx + 5);
+            int endQuote = line.indexOf('"', idx + 5);
+            if (endQuote < 0) {
+                out.append(line.substring(idx + 5));
+                break;
+            }
+            String rawUri = line.substring(idx + 5, endQuote);
+            String absUrl = rawUri;
+            try {
+                absUrl = new URL(baseUrl, rawUri).toString();
+            } catch (Exception ignored) {
+            }
+            out.append(buildProxyUrl(absUrl, rawHeaders)).append('"');
+            pos = endQuote + 1;
+        }
+        return out.toString();
+    }
+
+    private String rewriteM3u8(String playlist, URL baseUrl, String rawHeaders) {
+        String[] lines = playlist.split("\\r?\\n", -1);
+        StringBuilder out = new StringBuilder(playlist.length() + 512);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                out.append(line);
+            } else if (trimmed.startsWith("#")) {
+                if (trimmed.contains("URI=\"")) {
+                    out.append(rewriteUriAttributes(line, baseUrl, rawHeaders));
+                } else {
+                    out.append(line);
+                }
+            } else {
+                String absUrl = trimmed;
+                try {
+                    absUrl = new URL(baseUrl, trimmed).toString();
+                } catch (Exception ignored) {
+                }
+                out.append(buildProxyUrl(absUrl, rawHeaders));
+            }
+            if (i + 1 < lines.length) {
+                out.append('\n');
+            }
+        }
+        return out.toString();
     }
 
     private void writeSimpleResponse(OutputStream out, int code, String msg) {
