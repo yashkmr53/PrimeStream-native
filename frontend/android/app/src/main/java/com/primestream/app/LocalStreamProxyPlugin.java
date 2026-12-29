@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.PushbackInputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -179,23 +180,34 @@ public class LocalStreamProxyPlugin extends Plugin {
                 URL finalUrl = conn.getURL();
                 String lowerCt = contentType.toLowerCase();
                 String lowerUrl = (finalUrl != null ? finalUrl.toString() : targetUrl).toLowerCase();
-                boolean isPlaylistCandidate =
+                boolean isExplicitPlaylist =
                     !"HEAD".equals(method) &&
                     status >= 200 &&
                     status < 300 &&
                     (lowerCt.contains("mpegurl") ||
                         lowerUrl.contains(".m3u8") ||
                         targetUrl.toLowerCase().contains(".m3u8"));
+                long contentLen = conn.getContentLengthLong();
+                boolean shouldSniffPlaylist =
+                    !isExplicitPlaylist &&
+                    !"HEAD".equals(method) &&
+                    status >= 200 &&
+                    status < 300 &&
+                    status != 206 &&
+                    !lowerCt.startsWith("video/") &&
+                    !lowerCt.startsWith("audio/") &&
+                    (contentLen < 0 || contentLen <= 4 * 1024 * 1024);
 
-                if (isPlaylistCandidate) {
+                if (isExplicitPlaylist) {
                     bodyStream = conn.getInputStream();
                     byte[] rawBytes = readBoundedBytes(bodyStream, 4 * 1024 * 1024);
                     String text = new String(rawBytes, StandardCharsets.UTF_8);
-                    byte[] outBytes = text.contains("#EXTM3U")
+                    boolean isM3u = text.contains("#EXTM3U");
+                    byte[] outBytes = isM3u
                         ? rewriteM3u8(text, finalUrl != null ? finalUrl : new URL(targetUrl), rawHeaders)
                             .getBytes(StandardCharsets.UTF_8)
                         : rawBytes;
-                    String outCt = text.contains("#EXTM3U")
+                    String outCt = isM3u
                         ? "application/vnd.apple.mpegurl; charset=utf-8"
                         : contentType;
 
@@ -211,6 +223,47 @@ public class LocalStreamProxyPlugin extends Plugin {
                     out.write(outBytes);
                     out.flush();
                     return;
+                }
+
+                if (shouldSniffPlaylist) {
+                    bodyStream = conn.getInputStream();
+                    PushbackInputStream pbis = new PushbackInputStream(bodyStream, 512);
+                    byte[] peek = new byte[512];
+                    int readPeek = 0;
+                    while (readPeek < peek.length) {
+                        int n = pbis.read(peek, readPeek, peek.length - readPeek);
+                        if (n < 0) break;
+                        readPeek += n;
+                    }
+                    if (readPeek > 0) {
+                        pbis.unread(peek, 0, readPeek);
+                        String headStr = new String(peek, 0, readPeek, StandardCharsets.UTF_8)
+                            .replace("\uFEFF", "")
+                            .trim();
+                        if (headStr.startsWith("#EXTM3U")) {
+                            byte[] rawBytes = readBoundedBytes(pbis, 4 * 1024 * 1024);
+                            String text = new String(rawBytes, StandardCharsets.UTF_8);
+                            byte[] outBytes = rewriteM3u8(
+                                text,
+                                finalUrl != null ? finalUrl : new URL(targetUrl),
+                                rawHeaders
+                            ).getBytes(StandardCharsets.UTF_8);
+
+                            StringBuilder respHead = new StringBuilder();
+                            respHead.append("HTTP/1.1 ").append(status).append(" OK\r\n");
+                            respHead.append("Content-Type: application/vnd.apple.mpegurl; charset=utf-8\r\n");
+                            respHead.append("Content-Length: ").append(outBytes.length).append("\r\n");
+                            respHead.append("Access-Control-Allow-Origin: *\r\n");
+                            respHead.append("Access-Control-Expose-Headers: *\r\n");
+                            respHead.append("Cache-Control: no-cache\r\n");
+                            respHead.append("Connection: close\r\n\r\n");
+                            out.write(respHead.toString().getBytes(StandardCharsets.US_ASCII));
+                            out.write(outBytes);
+                            out.flush();
+                            return;
+                        }
+                    }
+                    bodyStream = pbis;
                 }
 
                 StringBuilder respHead = new StringBuilder();
@@ -237,7 +290,9 @@ public class LocalStreamProxyPlugin extends Plugin {
                 out.write(respHead.toString().getBytes(StandardCharsets.US_ASCII));
 
                 if (!"HEAD".equals(method)) {
-                    bodyStream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                    if (bodyStream == null) {
+                        bodyStream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                    }
                     if (bodyStream != null) {
                         byte[] buf = new byte[65536];
                         int read;

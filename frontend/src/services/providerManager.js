@@ -9,7 +9,6 @@ const BLOCKED_PROVIDERS = new Set(['peachify']);
 export const DEFAULT_NUVIO_PLUGINS_REPOS = [
   'https://eclipsia.codeberg.page/nuvio-plugin/',
   'https://github.com/kaminarizz/Kamirama-Plugin',
-  'https://github.com/Abinanthankv/NuvioRepo',
   'https://github.com/michat88/nuvio-providers',
   'https://github.com/Gowaru/gowaru-nuvio-providers',
   'https://github.com/Wekmed/nuvio',

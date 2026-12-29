@@ -72,9 +72,25 @@ export async function fetchHomeFeed() {
   return data;
 }
 
+const searchCache = new Map();
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export async function searchTmdb(query, apiKey = '') {
-  const results = await searchTmdbItems(String(query || '').trim(), 'multi', apiKey);
-  return { results };
+  const clean = String(query || '').trim();
+  if (!clean) return { results: [] };
+  const key = `${clean.toLowerCase()}:${apiKey}`;
+  const cached = searchCache.get(key);
+  if (cached && Date.now() - cached.ts < SEARCH_CACHE_TTL_MS) {
+    return cached.data;
+  }
+  const results = await searchTmdbItems(clean, 'multi', apiKey);
+  const payload = { results };
+  if (searchCache.size >= 40) {
+    const oldest = searchCache.keys().next().value;
+    if (oldest) searchCache.delete(oldest);
+  }
+  searchCache.set(key, { ts: Date.now(), data: payload });
+  return payload;
 }
 
 const TMDB_IDB_TTL_MS = 24 * 60 * 60 * 1000;

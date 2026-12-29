@@ -1,4 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  clearRecentSearches,
+  loadRecentSearches,
+  rankAndDedupeItems,
+  removeRecentSearch,
+  saveRecentSearch,
+} from './utils/fuzzySearch';
 import {
   fetchHomeFeed,
   fetchProviders,
@@ -35,19 +42,9 @@ import {
 } from './storage';
 
 const PRIORITY_PROVIDERS = [
-  'tyvrel',
+  'fastrion',
   'fendrix',
   'karnis',
-  'maelith',
-  'nyxora',
-  'esvyl',
-  'fastrion',
-  'zevran',
-  'mavonyx',
-  'vornix',
-  'jyniq',
-  'evyrith',
-  'haylox',
   'vidrock',
   'hdhub4u',
   'moviebox',
@@ -58,6 +55,16 @@ const PRIORITY_PROVIDERS = [
   'dramafull',
   'tamilmv',
   'tamilblasters',
+  'tyvrel',
+  'maelith',
+  'nyxora',
+  'esvyl',
+  'zevran',
+  'mavonyx',
+  'vornix',
+  'jyniq',
+  'evyrith',
+  'haylox',
   'brellor',
 ];
 
@@ -78,10 +85,15 @@ function updateProviderPerf(results) {
     for (const res of results || []) {
       const id = res.providerId;
       if (!id) continue;
-      const healthyStreams = (res.streams || []).filter((s) => s.probeOk === true);
+      const allStreams = res.streams || [];
+      const healthyStreams = allStreams.filter((s) => s.probeOk === true);
+      const hasUnprobedStreams =
+        allStreams.length > 0 && allStreams.every((s) => s.probeOk === undefined);
       const bestLatency = healthyStreams.length
         ? Math.min(...healthyStreams.map((s) => Number(s.latencyMs) || 3000))
-        : null;
+        : hasUnprobedStreams
+          ? Math.min(4000, Math.max(200, Number(res.durationMs || 1800)))
+          : null;
       const prev = perf[id] || { hits: 0, misses: 0, ewmaMs: 1800 };
       if (bestLatency !== null) {
         const sample = bestLatency + Math.min(4000, Number(res.durationMs || 0) * 0.25);
@@ -366,6 +378,10 @@ export default function App() {
   const [searchError, setSearchError] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [hasSearched, setHasSearched] = useState(() => Boolean(readUrlState().q));
+  const [recentSearches, setRecentSearches] = useState(() => loadRecentSearches());
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggesting, setSuggesting] = useState(false);
+  const suggestSeqRef = useRef(0);
 
   const [selectedTitle, setSelectedTitle] = useState(null);
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
@@ -435,7 +451,7 @@ export default function App() {
     return ordered.length ? ordered : ['brellor'];
   }, []);
 
-  const scanBatch = useCallback(async (batchIds, target, sessionId, replaceExisting) => {
+  const scanBatch = useCallback(async (batchIds, target, sessionId, replaceExisting, keepLoadingOnEmpty = false) => {
     setLoadingStreams(true);
     setStreamError('');
     let streamedEarly = false;
@@ -513,7 +529,7 @@ export default function App() {
       }
       return [];
     } finally {
-      if (playbackSessionRef.current === sessionId) {
+      if (playbackSessionRef.current === sessionId && !(keepLoadingOnEmpty && !streamedEarly)) {
         setLoadingStreams(false);
       }
     }
@@ -641,10 +657,18 @@ export default function App() {
         }
       }
 
+      const TARGET_MIN_STREAMS = 6;
+      const seenStreamUrls = new Set();
+      const recordStreams = (list) => {
+        for (const s of list || []) {
+          if (s?.url) seenStreamUrls.add(s.url);
+        }
+      };
+
       const queue = buildProviderQueue(target.mediaType);
       const firstBatch = queue.slice(0, 8);
-      const rest = queue.slice(8);
-      setRemainingBatchProviders(rest);
+      let pendingQueue = queue.slice(8);
+      setRemainingBatchProviders(pendingQueue);
 
       const prefetched = selectedProviderRef.current === 'auto' ? getPrefetchedStreams(target) : null;
       if (prefetched?.results?.length) {
@@ -660,29 +684,56 @@ export default function App() {
           .sort((a, b) => scoreStreamForBrowser(b, target) - scoreStreamForBrowser(a, target));
         const goodCachedCount = cachedIncoming.filter((s) => scoreStreamTitleMatch(s, target) >= 0).length;
         if (cachedIncoming.length && goodCachedCount > 0) {
+          recordStreams(cachedIncoming);
           setStreams(cachedIncoming);
           setActiveStreamIndex(0);
           setLoadingStreams(false);
-          if (goodCachedCount >= 3) {
+          if (goodCachedCount >= TARGET_MIN_STREAMS) {
             return;
           }
           // Keep scanning remaining priority providers in background so user has multiple sources
           const prefetchedIds = new Set(prefetched.results.map((r) => r.providerId));
           const remainingFirst = firstBatch.filter((id) => !prefetchedIds.has(id));
           if (remainingFirst.length) {
-            await scanBatch(remainingFirst, target, sessionId, false);
+            recordStreams(await scanBatch(remainingFirst, target, sessionId, false));
+          }
+          if (playbackSessionRef.current !== sessionId) return;
+          while (
+            selectedProviderRef.current === 'auto' &&
+            seenStreamUrls.size < TARGET_MIN_STREAMS &&
+            pendingQueue.length > 0
+          ) {
+            const nextBatch = pendingQueue.slice(0, 8);
+            pendingQueue = pendingQueue.slice(8);
+            setRemainingBatchProviders(pendingQueue);
+            recordStreams(await scanBatch(nextBatch, target, sessionId, false));
+            if (playbackSessionRef.current !== sessionId) return;
           }
           return;
         }
       }
 
-      const found = await scanBatch(firstBatch, target, sessionId, true);
+      const willAutoContinue = selectedProviderRef.current === 'auto' && pendingQueue.length > 0;
+      const firstFound = await scanBatch(firstBatch, target, sessionId, true, willAutoContinue);
       if (playbackSessionRef.current !== sessionId) return;
+      recordStreams(firstFound);
 
-      if (!found.length && rest.length && selectedProviderRef.current === 'auto') {
-        const secondBatch = rest.slice(0, 6);
-        setRemainingBatchProviders(rest.slice(6));
-        await scanBatch(secondBatch, target, sessionId, true);
+      while (
+        selectedProviderRef.current === 'auto' &&
+        seenStreamUrls.size < TARGET_MIN_STREAMS &&
+        pendingQueue.length > 0
+      ) {
+        const nextBatch = pendingQueue.slice(0, 8);
+        pendingQueue = pendingQueue.slice(8);
+        setRemainingBatchProviders(pendingQueue);
+        const keepLoading = seenStreamUrls.size === 0 && pendingQueue.length > 0;
+        const batchFound = await scanBatch(nextBatch, target, sessionId, seenStreamUrls.size === 0, keepLoading);
+        if (playbackSessionRef.current !== sessionId) return;
+        recordStreams(batchFound);
+      }
+
+      if (playbackSessionRef.current === sessionId) {
+        setLoadingStreams(false);
       }
     },
     [buildProviderQueue, scanBatch]
@@ -941,9 +992,69 @@ export default function App() {
     setInstallPromptEvent(null);
   }
 
-  async function handleSearch() {
+  const localSearchCatalog = useMemo(() => {
+    const out = [];
+    const seen = new Set();
+    const push = (item) => {
+      if (!item?.id || !item?.title) return;
+      const mt = item.mediaType === 'tv' ? 'tv' : 'movie';
+      const k = `${mt}:${item.id}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push({ ...item, mediaType: mt });
+    };
+    (homeFeed?.featured || []).forEach(push);
+    (homeFeed?.shelves || []).forEach((s) => (s.items || []).forEach(push));
+    (recentWatched || []).forEach(push);
+    (watchlist || []).forEach(push);
+    return out;
+  }, [homeFeed, recentWatched, watchlist]);
+
+  useEffect(() => {
     const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      suggestSeqRef.current += 1;
+      setSuggestions([]);
+      setSuggesting(false);
+      return undefined;
+    }
+
+    const seq = ++suggestSeqRef.current;
+    const instantLocal = rankAndDedupeItems(trimmed, [], localSearchCatalog, 6);
+    setSuggestions(instantLocal);
+    setSuggesting(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const data = await searchTmdb(trimmed);
+        if (suggestSeqRef.current !== seq) return;
+        const merged = rankAndDedupeItems(
+          trimmed,
+          data?.results || [],
+          localSearchCatalog,
+          7
+        );
+        setSuggestions(merged);
+      } catch {
+        // Keep instant local fuzzy matches on transient failure
+      } finally {
+        if (suggestSeqRef.current === seq) {
+          setSuggesting(false);
+        }
+      }
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [query, localSearchCatalog]);
+
+  async function handleSearch(overrideQuery) {
+    const trimmed = (typeof overrideQuery === 'string' ? overrideQuery : query).trim();
     if (!trimmed) return;
+
+    setQuery(trimmed);
+    setRecentSearches(saveRecentSearch(trimmed));
+    setSuggestions([]);
+    setSuggesting(false);
 
     if (!pipModeRef.current) {
       playbackSessionRef.current += 1;
@@ -958,10 +1069,17 @@ export default function App() {
 
     try {
       const data = await searchTmdb(trimmed);
-      setSearchResults(data.results || []);
+      setSearchResults(
+        rankAndDedupeItems(trimmed, data?.results || [], localSearchCatalog, 15)
+      );
     } catch (err) {
-      setSearchError(err.message);
-      setSearchResults([]);
+      const fallback = rankAndDedupeItems(trimmed, [], localSearchCatalog, 15);
+      if (fallback.length) {
+        setSearchResults(fallback);
+      } else {
+        setSearchError(err.message);
+        setSearchResults([]);
+      }
     } finally {
       setSearching(false);
     }
@@ -1171,6 +1289,18 @@ export default function App() {
           setQuery={setQuery}
           searching={searching}
           onSearch={handleSearch}
+          onSelectSuggestion={(item) => {
+            if (item?.title) {
+              setRecentSearches(saveRecentSearch(query.trim() || item.title));
+            }
+            handleSelectTitle(item);
+          }}
+          suggestions={suggestions}
+          suggesting={suggesting}
+          recentSearches={recentSearches}
+          onSelectRecentSearch={(term) => handleSearch(term)}
+          onRemoveRecentSearch={(term) => setRecentSearches(removeRecentSearch(term))}
+          onClearRecentSearches={() => setRecentSearches(clearRecentSearches())}
           onGoHome={() => {
             setHomeCategory('home');
             setMobileSearchOpen(false);

@@ -245,9 +245,24 @@ window.addEventListener('message',function(e){{
         .to_string();
 
     let path_part = final_url.split('?').next().unwrap_or(&final_url).to_lowercase();
-    let is_playlist = content_type.to_lowercase().contains("mpegurl") || path_part.ends_with(".m3u8");
+    let lower_ct = content_type.to_lowercase();
+    let content_len = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok());
+    let is_explicit_playlist =
+        lower_ct.contains("mpegurl") || path_part.ends_with(".m3u8");
+    let should_sniff_playlist = !is_explicit_playlist
+        && !is_head
+        && status_code >= 200
+        && status_code < 300
+        && status_code != 206
+        && !lower_ct.starts_with("video/")
+        && !lower_ct.starts_with("audio/")
+        && content_len.map(|n| n <= 4 * 1024 * 1024).unwrap_or(true);
 
-    if is_playlist {
+    if is_explicit_playlist {
         let text = upstream.text().unwrap_or_default();
         let rewritten = rewrite_m3u8(&text, &final_url, port, encoded_headers.as_deref());
         if status_code >= 200 && status_code < 300 {
@@ -270,25 +285,69 @@ window.addEventListener('message',function(e){{
         return;
     }
 
-    let content_len = upstream
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<usize>().ok());
+    let mut upstream_stream = upstream;
+    let mut sniff_prefix: Vec<u8> = Vec::new();
+    if should_sniff_playlist {
+        let mut buf = [0u8; 512];
+        let mut filled = 0;
+        while filled < buf.len() {
+            match upstream_stream.read(&mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(_) => break,
+            }
+        }
+        let prefix = &buf[..filled];
+        let prefix_str = String::from_utf8_lossy(prefix);
+        let trimmed = prefix_str.trim_start_matches('\u{feff}').trim_start();
+        if trimmed.starts_with("#EXTM3U") {
+            let mut full_bytes = Vec::with_capacity(filled + 16 * 1024);
+            full_bytes.extend_from_slice(prefix);
+            let _ = (&mut upstream_stream)
+                .take(4 * 1024 * 1024)
+                .read_to_end(&mut full_bytes);
+            let text = String::from_utf8_lossy(&full_bytes);
+            let rewritten = rewrite_m3u8(&text, &final_url, port, encoded_headers.as_deref());
+            if let Ok(mut guard) = playlist_cache.lock() {
+                if guard.len() > 64 {
+                    guard.clear();
+                }
+                guard.insert(cache_key, (Instant::now(), rewritten.clone()));
+            }
+            let mut resp = Response::from_string(rewritten).with_status_code(StatusCode(status_code));
+            resp.add_header(
+                Header::from_bytes(&b"Content-Type"[..], &b"application/vnd.apple.mpegurl; charset=utf-8"[..]).unwrap(),
+            );
+            resp.add_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap());
+            for h in cors_headers() {
+                resp.add_header(h);
+            }
+            let _ = request.respond(resp);
+            return;
+        }
+        sniff_prefix.extend_from_slice(prefix);
+    }
 
     let mut headers = cors_headers();
     if let Ok(h) = Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()) {
         headers.push(h);
     }
     for name in ["Content-Range", "Accept-Ranges"] {
-        if let Some(val) = upstream.headers().get(name).and_then(|v| v.to_str().ok()) {
+        if let Some(val) = upstream_stream.headers().get(name).and_then(|v| v.to_str().ok()) {
             if let Ok(h) = Header::from_bytes(name.as_bytes(), val.as_bytes()) {
                 headers.push(h);
             }
         }
     }
 
-    let reader: Box<dyn Read + Send> = Box::new(BufReader::with_capacity(256 * 1024, upstream));
+    let reader: Box<dyn Read + Send> = if sniff_prefix.is_empty() {
+        Box::new(BufReader::with_capacity(256 * 1024, upstream_stream))
+    } else {
+        Box::new(BufReader::with_capacity(
+            256 * 1024,
+            std::io::Cursor::new(sniff_prefix).chain(upstream_stream),
+        ))
+    };
     let resp = Response::new(StatusCode(status_code), headers, reader, content_len, None);
     let _ = request.respond(resp);
 }
