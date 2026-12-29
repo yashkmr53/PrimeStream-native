@@ -67,6 +67,14 @@ export default function SettingsModal({
     getAppVersionLabel().then((ver) => setAppVersion(ver || '1.0.0'));
   }, [open]);
 
+  const providerCounts = useMemo(() => {
+    const loaded = providers.length || syncInfo.count || 0;
+    const enabled = providers.length
+      ? providers.filter((p) => !disabledIds.has(p.id)).length
+      : Math.max(0, loaded - disabledIds.size);
+    return { loaded, enabled: Math.min(loaded, enabled) };
+  }, [providers, syncInfo.count, disabledIds]);
+
   const filteredProviders = useMemo(() => {
     const q = providerFilter.trim().toLowerCase();
     if (!q) return providers;
@@ -219,7 +227,7 @@ export default function SettingsModal({
             <div>
               <strong>Providers</strong>
               <div className="pv-settings-meta">
-                {syncInfo.count} loaded ({Math.max(0, providers.length - disabledIds.size)} enabled) • Last synced: {formatSyncTime(syncInfo.syncedAt)}
+                {providerCounts.loaded} loaded ({providerCounts.enabled} enabled) • Last synced: {formatSyncTime(syncInfo.syncedAt)}
               </div>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
