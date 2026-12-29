@@ -357,6 +357,7 @@ pub fn start_proxy_server() -> u16 {
     let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(8))
+        .read_timeout(std::time::Duration::from_secs(20))
         .tcp_nodelay(true)
         .pool_max_idle_per_host(16)
         .pool_idle_timeout(std::time::Duration::from_secs(60))

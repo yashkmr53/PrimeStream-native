@@ -885,7 +885,7 @@ export default function StreamPlayer({
     return translatedCacheRef.current.get(key) || '';
   }, [activeCue, activeSubKey, activeTrack, liveTranslateLang, translatedTick]);
 
-  const [playbackUrl, setPlaybackUrl] = useState('');
+  const [playbackSource, setPlaybackSource] = useState({ forUrl: '', resolvedUrl: '' });
   const [nativePlayerActive, setNativePlayerActive] = useState(false);
   const activeStreamRef = useRef(activeStream);
   activeStreamRef.current = activeStream;
@@ -899,23 +899,30 @@ export default function StreamPlayer({
   initialTimeRef.current = initialTime;
 
   const activeStreamUrl = activeStream?.url || '';
+  const playbackUrl =
+    playbackSource.forUrl === activeStreamUrl ? playbackSource.resolvedUrl : '';
 
   useEffect(() => {
     const stream = activeStreamRef.current;
     if (!activeStreamUrl || !stream) {
-      setPlaybackUrl('');
+      setPlaybackSource({ forUrl: '', resolvedUrl: '' });
       setNativePlayerActive(false);
       return undefined;
     }
 
     let cancelled = false;
     const platform = getPlatform();
+    const setResolvedUrl = (url) => {
+      if (!cancelled) {
+        setPlaybackSource({ forUrl: activeStreamUrl, resolvedUrl: url });
+      }
+    };
 
     if (platform === 'tauri') {
       resolveDesktopPlaybackUrl(stream).then((resolved) => {
         if (!cancelled) {
           setNativePlayerActive(false);
-          setPlaybackUrl(resolved || activeStreamUrl);
+          setResolvedUrl(resolved || activeStreamUrl);
         }
       });
       return () => {
@@ -925,22 +932,23 @@ export default function StreamPlayer({
 
     const isHlsStream =
       /\.m3u8(\?|$)/i.test(activeStreamUrl) ||
+      /\/master\.txt(\?|$)/i.test(activeStreamUrl) ||
       /^(hls|m3u8)$/i.test(String(stream.type || stream.format || ''));
     if (platform === 'capacitor' && (isHlsStream || hasCustomPlaybackHeaders(stream))) {
       resolveAndroidProxyUrl(stream).then((proxyUrl) => {
         if (cancelled) return;
         if (proxyUrl) {
           setNativePlayerActive(false);
-          setPlaybackUrl(proxyUrl);
+          setResolvedUrl(proxyUrl);
           return;
         }
         if (isHlsStream) {
           setNativePlayerActive(false);
-          setPlaybackUrl(activeStreamUrl);
+          setResolvedUrl(activeStreamUrl);
           return;
         }
         setNativePlayerActive(true);
-        setPlaybackUrl('');
+        setPlaybackSource({ forUrl: '', resolvedUrl: '' });
         launchCapacitorNativePlayer(stream, {
           title: titleRef.current || '',
           subtitle: subtitleRef.current || '',
@@ -959,7 +967,7 @@ export default function StreamPlayer({
         }).catch(() => {
           if (!cancelled) {
             setNativePlayerActive(false);
-            setPlaybackUrl(activeStreamUrl);
+            setResolvedUrl(activeStreamUrl);
           }
         });
       });
@@ -969,7 +977,7 @@ export default function StreamPlayer({
     }
 
     setNativePlayerActive(false);
-    setPlaybackUrl(activeStreamUrl);
+    setResolvedUrl(activeStreamUrl);
     return undefined;
   }, [activeStreamUrl]);
 
@@ -1029,7 +1037,17 @@ export default function StreamPlayer({
       } else if (hasMoreSources && !loadingStreams) {
         onLoadMoreSources();
       } else {
-        setPlaybackError('No playable streams found.');
+        const counts = {};
+        for (const r of Object.values(nextMap)) {
+          const key = String(r || 'Error');
+          counts[key] = (counts[key] || 0) + 1;
+        }
+        const summary = Object.entries(counts)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join(', ');
+        setPlaybackError(
+          summary ? `No playable streams found (${summary}).` : 'No playable streams found.'
+        );
       }
     },
     [streams, hasMoreSources, loadingStreams, onSelectIndex, onLoadMoreSources]
@@ -1069,6 +1087,7 @@ export default function StreamPlayer({
 
     const isHls =
       /\.m3u8(\?|$)/i.test(activeStream.url) ||
+      /\/master\.txt(\?|$)/i.test(activeStream.url) ||
       /^(hls|m3u8)$/i.test(String(activeStream.type || activeStream.format || ''));
     const isCapacitor = getPlatform() === 'capacitor';
     let cancelled = false;
@@ -1220,7 +1239,7 @@ export default function StreamPlayer({
                 tauriProxyFallbackTried = true;
                 resolveDesktopPlaybackUrl(activeStreamRef.current, true).then((proxied) => {
                   if (!cancelled && proxied && proxied !== playbackUrl) {
-                    setPlaybackUrl(proxied);
+                    setPlaybackSource({ forUrl: activeStreamUrl, resolvedUrl: proxied });
                   }
                 });
                 return;
@@ -1587,6 +1606,7 @@ export default function StreamPlayer({
     const tv = thumbVideoRef.current;
     const isHls =
       /\.m3u8(\?|$)/i.test(activeStream.url) ||
+      /\/master\.txt(\?|$)/i.test(activeStream.url) ||
       /^(hls|m3u8)$/i.test(String(activeStream.type || activeStream.format || ''));
     const isCapacitor = getPlatform() === 'capacitor';
     let cancelled = false;
