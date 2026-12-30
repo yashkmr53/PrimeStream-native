@@ -476,7 +476,7 @@ export default function App() {
           }));
           if (!quickStreams.length) return;
           quickStreams.sort((a, b) => scoreStreamForBrowser(b, target) - scoreStreamForBrowser(a, target));
-          if (!replaceExisting) {
+          if (!replaceExisting || streamedEarly) {
             setStreams((prev) => {
               const seen = new Set(prev.map((s) => s.url));
               const extras = quickStreams.filter((s) => !seen.has(s.url));
@@ -484,7 +484,7 @@ export default function App() {
             });
             return;
           }
-          if (streamedEarly || scoreStreamTitleMatch(quickStreams[0], target) <= 0) return;
+          if (scoreStreamTitleMatch(quickStreams[0], target) <= 0) return;
           streamedEarly = true;
           setStreams(quickStreams);
           setActiveStreamIndex(0);
@@ -521,6 +521,13 @@ export default function App() {
           setStreams(incoming);
           setActiveStreamIndex(0);
         }
+      } else if (replaceExisting && !keepLoadingOnEmpty) {
+        const resList = data.results || [];
+        const failed = resList.filter((r) => !r.ok);
+        const sampleErr = failed[0]?.error ? ` (${failed[0].providerId}: ${failed[0].error})` : '';
+        setStreamError(
+          `No streams found across ${resList.length} providers (${failed.length} failed)${sampleErr}.`
+        );
       }
       return incoming;
     } catch (err) {
@@ -657,18 +664,8 @@ export default function App() {
         }
       }
 
-      const TARGET_MIN_STREAMS = 6;
-      const seenStreamUrls = new Set();
-      const recordStreams = (list) => {
-        for (const s of list || []) {
-          if (s?.url) seenStreamUrls.add(s.url);
-        }
-      };
-
       const queue = buildProviderQueue(target.mediaType);
-      const firstBatch = queue.slice(0, 8);
-      let pendingQueue = queue.slice(8);
-      setRemainingBatchProviders(pendingQueue);
+      setRemainingBatchProviders([]);
 
       const prefetched = selectedProviderRef.current === 'auto' ? getPrefetchedStreams(target) : null;
       if (prefetched?.results?.length) {
@@ -684,54 +681,20 @@ export default function App() {
           .sort((a, b) => scoreStreamForBrowser(b, target) - scoreStreamForBrowser(a, target));
         const goodCachedCount = cachedIncoming.filter((s) => scoreStreamTitleMatch(s, target) >= 0).length;
         if (cachedIncoming.length && goodCachedCount > 0) {
-          recordStreams(cachedIncoming);
           setStreams(cachedIncoming);
           setActiveStreamIndex(0);
           setLoadingStreams(false);
-          if (goodCachedCount >= TARGET_MIN_STREAMS) {
-            return;
-          }
-          // Keep scanning remaining priority providers in background so user has multiple sources
+          // Always continue scanning all remaining providers in the background
           const prefetchedIds = new Set(prefetched.results.map((r) => r.providerId));
-          const remainingFirst = firstBatch.filter((id) => !prefetchedIds.has(id));
-          if (remainingFirst.length) {
-            recordStreams(await scanBatch(remainingFirst, target, sessionId, false));
-          }
-          if (playbackSessionRef.current !== sessionId) return;
-          while (
-            selectedProviderRef.current === 'auto' &&
-            seenStreamUrls.size < TARGET_MIN_STREAMS &&
-            pendingQueue.length > 0
-          ) {
-            const nextBatch = pendingQueue.slice(0, 8);
-            pendingQueue = pendingQueue.slice(8);
-            setRemainingBatchProviders(pendingQueue);
-            recordStreams(await scanBatch(nextBatch, target, sessionId, false));
-            if (playbackSessionRef.current !== sessionId) return;
+          const remainingAll = queue.filter((id) => !prefetchedIds.has(id));
+          if (remainingAll.length && selectedProviderRef.current === 'auto') {
+            await scanBatch(remainingAll, target, sessionId, false);
           }
           return;
         }
       }
 
-      const willAutoContinue = selectedProviderRef.current === 'auto' && pendingQueue.length > 0;
-      const firstFound = await scanBatch(firstBatch, target, sessionId, true, willAutoContinue);
-      if (playbackSessionRef.current !== sessionId) return;
-      recordStreams(firstFound);
-
-      while (
-        selectedProviderRef.current === 'auto' &&
-        seenStreamUrls.size < TARGET_MIN_STREAMS &&
-        pendingQueue.length > 0
-      ) {
-        const nextBatch = pendingQueue.slice(0, 8);
-        pendingQueue = pendingQueue.slice(8);
-        setRemainingBatchProviders(pendingQueue);
-        const keepLoading = seenStreamUrls.size === 0 && pendingQueue.length > 0;
-        const batchFound = await scanBatch(nextBatch, target, sessionId, seenStreamUrls.size === 0, keepLoading);
-        if (playbackSessionRef.current !== sessionId) return;
-        recordStreams(batchFound);
-      }
-
+      await scanBatch(queue, target, sessionId, true, false);
       if (playbackSessionRef.current === sessionId) {
         setLoadingStreams(false);
       }

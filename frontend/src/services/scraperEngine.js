@@ -538,7 +538,7 @@ export async function runProvidersBatch(payload = {}) {
 
   const results = await runWithConcurrency(
     providerIds,
-    Math.min(8, Math.max(1, providerIds.length)),
+    Math.min(12, Math.max(1, providerIds.length)),
     async (providerId) => {
       const res = await runSingleProvider(providerId, {
         tmdbId: payload.tmdbId,
